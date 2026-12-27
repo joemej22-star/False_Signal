@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>False Signal — Social Deduction FPS</title>
+    <link rel="icon" href="/signal.svg" />
+    <link rel="stylesheet" href="/ui.css" />
+    <script type="importmap">
+      { "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <div id="backdrop">
+      <div class="castle"></div>
+      <div class="agent"></div>
+      <div class="shade"></div>
+      <div id="embers"></div>
+    </div>
+    <div id="menu">
+      <header>
+        <button class="brand" data-action="play">
+          <img src="/signal.svg" alt="" />FALSE<span>SIGNAL</span>
+        </button>
+        <nav>
+          <button data-action="play" class="selected"><i data-i="play"></i> Play</button>
+          <button data-action="locker"><i data-i="locker"></i> Locker</button>
+          <button data-action="manual"><i data-i="book"></i> Field manual</button>
+        </nav>
+        <div class="tools">
+          <span id="status"><b></b> Connecting</span
+          ><button class="square" title="Toggle sound" aria-label="Toggle sound" data-action="sound">
+            <i data-i="sound"></i></button
+          ><button class="square" title="Settings" aria-label="Settings" data-action="settings">
+            <i data-i="gear"></i>
+          </button>
+        </div>
+      </header>
+      <main id="home">
+        <div class="eyebrow"><span></span> Multiplayer social deduction</div>
+        <h1>FALSE<br /><em>SIGNAL</em></h1>
+        <div class="meta">
+          <span><i data-i="group"></i> 4–16 Players</span><b></b
+          ><span><i data-i="mic"></i> Proximity Voice</span>
+        </div>
+        <div class="stack">
+          <label for="name">Nickname</label>
+          <div class="field">
+            <i data-i="person"></i
+            ><input
+              id="name"
+              placeholder="Enter nickname"
+              maxlength="18"
+              autocomplete="nickname"
+              spellcheck="false"
+            /><button
+              data-action="shuffle"
+              class="bare"
+              title="Random nickname"
+              aria-label="Random nickname"
+            >
+              <i data-i="dice"></i>
+            </button>
+          </div>
+          <button class="primary big" data-action="create">
+            <i data-i="plus"></i> Create custom game <i data-i="right"></i>
+          </button>
+          <button class="secondary big" data-action="join">
+            <i data-i="join"></i> Join by room code <i data-i="right"></i>
+          </button>
+        </div>
+      </main>
+      <section id="sub" hidden></section>
+      <footer>
+        <div><span class="bars"></span> V0.9.0 <span class="slash">/</span> PRIVATE MATCHES</div>
+        <div class="place"><i data-i="pin"></i>BLACKWOOD MANOR <span class="slash">/</span> 01 — 03</div>
+      </footer>
+    </div>
+    <section id="lobby" hidden></section>
+    <canvas id="game" hidden></canvas>
+    <section id="hud" hidden>
+      <div id="timer"></div>
+      <div id="objective"></div>
+      <div id="identity"></div>
+      <div id="vignette"></div>
+      <div id="hurt"></div>
+      <div id="cross"></div>
+      <div id="hit">×</div>
+      <div id="ids"></div>
+      <div id="prompt"></div>
+      <div id="health"></div>
+      <div id="inv"></div>
+      <div id="hint"></div>
+      <div id="transmit"></div>
+      <div id="reveal"></div>
+    </section>
+    <div id="feed" hidden></div>
+    <input id="chat" maxlength="120" hidden placeholder="Message the room · Enter to send" />
+    <div id="overlay" hidden><div id="dialog"></div></div>
+    <div id="toast" role="status"></div>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,324 @@
+import R from '@dimforge/rapier3d-compat'
+import { layout } from '../public/maps.js'
+import { sizes, move, direction, up, distance, clamp } from '../public/rules.js'
+await R.init()
+export const point = (x, y, z) => ({ x, y, z })
+export const vec = (p) => [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)]
+export const eye = (p) => move(up(p, p.crouch ? 1 : 1.57), direction(p.yaw - Math.PI / 2), p.lean * 0.24)
+export function aiming(p, q) {
+  return {
+    yaw: Math.atan2(p.x - q.x, p.z - q.z),
+    pitch: Math.atan2(q.y - p.y, Math.hypot(p.x - q.x, p.z - q.z)),
+  }
+}
+const scl = (v, k) => point(v.x * k, v.y * k, v.z * k)
+function mesh(boxes) {
+  const pos = [],
+    ind = []
+  for (let { x, y, z, w, h, d } of boxes) {
+    const n = pos.length / 3
+    for (let a of [-1, 1])
+      for (let b of [-1, 1])
+        for (let c of [-1, 1]) pos.push(x + (a * w) / 2, y + (b * h) / 2, z + (c * d) / 2)
+    for (let [a, b, c, d] of [
+      [0, 1, 3, 2],
+      [4, 6, 7, 5],
+      [0, 4, 5, 1],
+      [2, 3, 7, 6],
+      [0, 2, 6, 4],
+      [1, 5, 7, 3],
+    ])
+      ind.push(n + a, n + b, n + c, n + a, n + c, n + d)
+  }
+  return R.ColliderDesc.trimesh(
+    new Float32Array(pos),
+    new Uint32Array(ind),
+    R.TriMeshFlags.FIX_INTERNAL_EDGES,
+  )
+}
+export class Arena {
+  constructor(index, low = false) {
+    this.map = layout(index)
+    this.w = new R.World(point(0, low ? -8 : -21, 0))
+    this.w.timestep = 0.05
+    this.entities = new Map()
+    this.panels = new Map()
+    this.open = {}
+    this.props = new Map()
+    this.next = 0
+    const staticBoxes = this.map.boxes.filter((b) => !b.k)
+    this.w.createCollider(mesh(staticBoxes))
+    for (let b of this.map.boxes.filter((b) => b.k)) {
+      const c = this.w.createCollider(
+        R.ColliderDesc.cuboid(b.w / 2, b.h / 2, b.d / 2).setTranslation(b.x, b.y, b.z),
+      )
+      this.panels.set(b.k, c)
+      this.entities.set(c.handle, { kind: 'wall', key: b.k })
+    }
+    this.driver = this.w.createCharacterController(0.016)
+    this.driver.enableAutostep(0.34, 0.18, false)
+    this.driver.enableSnapToGround(0.3)
+    this.driver.setApplyImpulsesToDynamicBodies(true)
+    this.driver.setCharacterMass(32)
+    for (let [x, y, z, k] of this.map.props) this.prop(point(x, y, z), k)
+    this.w.step()
+  }
+  toggle(key, open = !this.open[key]) {
+    let c = this.panels.get(key)
+    if (!c) return
+    c.setEnabled(!open)
+    this.open[key] = !!open
+  }
+  spawn(p, at) {
+    Object.assign(p, up(at), {
+      vy: 0,
+      ground: false,
+      crouch: false,
+      lean: 0,
+      boost: point(0, 0, 0),
+      moving: 0,
+      stamina: 100,
+      holding: 0,
+      possess: 0,
+      ect: 100,
+    })
+    p.rb = this.w.createRigidBody(
+      R.RigidBodyDesc.kinematicPositionBased().setTranslation(at.x, at.y + 0.9, at.z),
+    )
+    p.col = this.w.createCollider(R.ColliderDesc.capsule(0.55, 0.33), p.rb)
+    this.entities.set(p.col.handle, { kind: 'player', p })
+  }
+  removePlayer(p) {
+    if (p.rb) {
+      this.entities.delete(p.col.handle)
+      this.w.removeRigidBody(p.rb)
+    }
+    p.rb = p.col = null
+    if (p.holding) this.release(p)
+  }
+  prop(pos, kind, info = null) {
+    let id = ++this.next,
+      [w, h, d] = sizes[kind],
+      rb = this.w.createRigidBody(
+        R.RigidBodyDesc.dynamic()
+          .setTranslation(pos.x, pos.y, pos.z)
+          .setLinearDamping(0.58)
+          .setAngularDamping(1.25)
+          .setCcdEnabled(true),
+      )
+    let c = this.w.createCollider(
+      (kind === 'barrel'
+        ? R.ColliderDesc.cylinder(h / 2, w / 2)
+        : R.ColliderDesc.cuboid(w / 2, h / 2, d / 2)
+      )
+        .setFriction(0.88)
+        .setMass(info ? 25 : 8),
+      rb,
+    )
+    let ob = { kind, id, rb, c, info, limbs: [], owner: '', curse: 0, ghost: '' }
+    this.props.set(id, ob)
+    this.entities.set(c.handle, ob)
+    if (info) {
+      for (let s of [-1, 1])
+        for (let leg of [false, true]) {
+          const local = point(s * (leg ? 0.12 : 0.27), 0, leg ? 0.15 : -0.52),
+            length = leg ? 0.67 : 0.55
+          let b = this.w.createRigidBody(
+            R.RigidBodyDesc.dynamic()
+              .setTranslation(pos.x + local.x, pos.y + 0.14, pos.z + local.z + length / 2)
+              .setAngularDamping(3),
+          )
+          let col = this.w.createCollider(
+            R.ColliderDesc.cuboid(0.08, 0.078, length / 2)
+              .setMass(2)
+              .setCollisionGroups(0x00020001),
+            b,
+          )
+          const joint = this.w.createImpulseJoint(
+            R.JointData.spherical(local, point(0, 0, -length / 2)),
+            rb,
+            b,
+            true,
+          )
+          joint.setContactsEnabled(false)
+          ob.limbs.push({ b, col })
+          this.entities.set(col.handle, ob)
+        }
+    }
+    return ob
+  }
+  removeProp(o) {
+    for (let { b, col } of o.limbs) {
+      this.entities.delete(col.handle)
+      this.w.removeRigidBody(b)
+    }
+    this.entities.delete(o.c.handle)
+    this.w.removeRigidBody(o.rb)
+    this.props.delete(o.id)
+  }
+  ray(o, d, range, p, filter) {
+    let hit = this.w.castRayAndGetNormal(
+      new R.Ray(o, d),
+      range,
+      true,
+      undefined,
+      undefined,
+      p?.col || undefined,
+      undefined,
+      filter,
+    )
+    return hit
+      ? {
+          obj: this.entities.get(hit.collider.handle),
+          pos: move(o, d, hit.timeOfImpact),
+          dist: hit.timeOfImpact,
+          normal: hit.normal,
+        }
+      : null
+  }
+  sight(a, b, skipProps = false, pad = 0.08) {
+    const length = distance(a, b)
+    if (length < 0.1) return true
+    let u = point((b.x - a.x) / length, (b.y - a.y) / length, (b.z - a.z) / length)
+    return !this.ray(a, u, Math.max(0, length - pad), null, (c) => {
+      let ob = this.entities.get(c.handle)
+      return !ob || ob.kind === 'wall' || (!skipProps && ob.kind !== 'player' && ob.kind !== 'body')
+    })
+  }
+  aim(p, len = 50) {
+    return this.ray(eye(p), direction(p.yaw, p.pitch), len, p)
+  }
+  walk(p) {
+    let { input: i } = p
+    if (!p.alive) return
+    let crouch = !!i.crouch
+    if (crouch !== p.crouch) {
+      if (
+        crouch ||
+        !this.w.intersectionWithShape(
+          up(p, 0.9),
+          { x: 0, y: 0, z: 0, w: 1 },
+          new R.Capsule(0.55, 0.33),
+          undefined,
+          undefined,
+          p.col,
+        )
+      ) {
+        p.crouch = crouch
+        p.col.setHalfHeight(crouch ? 0.27 : 0.55)
+        p.rb.setTranslation(up(p, crouch ? 0.6 : 0.88), true)
+      }
+    }
+    p.lean = i.lean || 0
+    if (p.lean && !this.sight(up(p, 1), eye(p))) p.lean = 0
+    let f = i.f || 0,
+      s = i.s || 0,
+      m = Math.hypot(f, s),
+      fast = i.fast && m > 0 && p.stamina > 1 && !crouch && !p.winded
+    p.stamina = clamp(p.stamina + (fast ? -1.06 : 0.64), 0, 100)
+    if (p.stamina <= 1) p.winded = true
+    if (p.stamina > 22) p.winded = false
+    let speed = (crouch ? 2.15 : fast ? 6.5 : 4.25) / Math.max(m, 1)
+    p.moving = m ? speed : 0
+    if (i.jump && p.ground) {
+      p.vy = 7.5
+      p.ground = false
+    }
+    p.vy = Math.max(-34, p.vy + this.w.gravity.y * 0.05)
+    let wish = move(
+      move(point(0, p.vy, 0), direction(p.yaw), f * speed),
+      direction(p.yaw - Math.PI / 2),
+      s * speed,
+    )
+    wish = move(wish, p.boost)
+    p.boost = scl(p.boost, 0.87)
+    this.driver.computeColliderMovement(
+      p.col,
+      scl(wish, 0.05),
+      undefined,
+      undefined,
+      (c) => !p.holding || this.entities.get(c.handle)?.id !== p.holding,
+    )
+    const delta = this.driver.computedMovement(),
+      next = move(p.rb.translation(), delta)
+    p.rb.setNextKinematicTranslation(next)
+    p.ground = this.driver.computedGrounded()
+    let fall = 0
+    if (p.ground && p.vy < 0) {
+      fall = Math.max(0, -p.vy - 12) * 6
+      p.vy = 0
+    }
+    if (p.vy > 0 && delta.y < 0.005) p.vy = 0
+    Object.assign(p, up(next, p.crouch ? -0.6 : -0.88))
+    if (p.holding) {
+      let ob = this.props.get(p.holding),
+        tr = ob?.rb.translation()
+      if (!ob || distance(tr, p) > 4.5) this.release(p)
+      else {
+        let target = move(eye(p), direction(p.yaw, p.pitch), 1.83)
+        ob.rb.setLinvel(scl(move(target, tr, -1), 11), true)
+        ob.rb.setAngvel(point(0, i.rotate ? 4 : 0, 0), true)
+      }
+    }
+    return fall
+  }
+  release(p, toss = false) {
+    let ob = this.props.get(p.holding)
+    if (ob) {
+      ob.owner = ''
+      if (toss) ob.rb.setLinvel(scl(direction(p.yaw, p.pitch + 0.12), 14), true)
+    }
+    p.holding = 0
+  }
+  haunt(p) {
+    const o = this.props.get(p.possess)
+    if (!o || o.owner) {
+      this.unhaunt(p)
+      return
+    }
+    const i = p.input,
+      v = move(scl(direction(p.yaw), i.f || 0), direction(p.yaw - Math.PI / 2), i.s || 0)
+    if (p.ect >= 2 && (i.f || i.s)) {
+      o.rb.applyImpulse(scl(v, 5), true)
+      p.ect -= 2
+    }
+    if (i.jump && p.ect >= 25) {
+      o.rb.applyImpulse(point(0, 47, 0), true)
+      p.ect -= 25
+      i.jump = false
+    }
+    p.ect = clamp(p.ect + 0.65, 0, 100)
+  }
+  unhaunt(p) {
+    let o = this.props.get(p.possess)
+    if (o) o.ghost = ''
+    p.possess = 0
+  }
+  step(now) {
+    for (let o of this.props.values()) {
+      if (o.curse && now >= o.curse) {
+        o.rb.setLinvel(point(Math.random() * 16 - 8, 7, Math.random() * 16 - 8), true)
+        o.curse = now + 2400
+      }
+      if (o.rb.translation().y < -8) o.rb.setTranslation(point(0, 2, 9), true)
+    }
+    this.w.step()
+  }
+  snapshot() {
+    function pose(b) {
+      let q = b.rotation()
+      return [...vec(b.translation()), ...vec(q), +q.w.toFixed(3)]
+    }
+    return [...this.props.values()].map((o) => [
+      o.id,
+      o.kind,
+      ...pose(o.rb),
+      o.info?.id || '',
+      o.limbs.map((l) => pose(l.b)),
+      !!o.info?.blade,
+    ])
+  }
+  close() {
+    this.w.free()
+  }
+}

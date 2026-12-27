@@ -1,0 +1,1123 @@
+import { randomInt } from 'node:crypto'
+import { Arena, vec, eye, aiming, point } from './world.js'
+import {
+  training,
+  defaults,
+  ranges,
+  mutations,
+  colors,
+  hats,
+  emotes,
+  traitor,
+  apparent,
+  good,
+  distance,
+  move,
+  up,
+  direction,
+  clamp,
+  guns,
+  shops,
+  label,
+  calls,
+} from '../public/rules.js'
+const pick = (a) => a[randomInt(a.length)]
+const nearest = (list, p) => list.sort((a, b) => distance(a, p) - distance(b, p))[0]
+const names = [
+  'Vesper',
+  'Hollow',
+  'Kite',
+  'Ivy',
+  'Rook',
+  'Cipher',
+  'Echo',
+  'Finch',
+  'Atlas',
+  'Scout',
+  'Indigo',
+  'Onyx',
+  'Ash',
+  'Sable',
+  'Zero',
+]
+const clean = (s) =>
+  String(s || '')
+    .replace(/[^a-z0-9 _.-]/gi, '')
+    .trim()
+    .slice(0, 18)
+const publicInfo = (p) => ({
+  id: p.id,
+  name: p.name,
+  color: p.color,
+  hat: p.hat,
+  bot: p.bot,
+  ping: p.ping,
+})
+export function assign(ids, settings) {
+  let pool = ids.slice(),
+    count = pool.length,
+    result = new Map()
+  function draw(role) {
+    result.set(pool.splice(randomInt(pool.length), 1)[0], role)
+  }
+  let n = Math.min(count - 1, Math.max(1, Math.round((count * settings.ratio) / 100)))
+  const special = settings.special && count >= 5
+  for (let i = 0; i < n; i++)
+    draw(i === 0 && special && (n > 1 || randomInt(2)) ? 'Hypnotist' : 'Traitor')
+  if (count >= settings.detective && pool.length > 1) draw('Detective')
+  if (special && pool.length > 1) draw('Jester')
+  if (special && pool.length > 1) draw('Glitch')
+  for (let id of pool) result.set(id, 'Innocent')
+  return result
+}
+export class Room {
+  constructor(code, send) {
+    this.code = code
+    this.players = new Map()
+    this.host = ''
+    this.send = send
+    this.settings = { ...defaults }
+    this.phase = 'lobby'
+    this.now = Date.now()
+    this.round = 0
+    this.nextId = 1
+    this.seq = 0
+    this.chatLog = []
+    this.result = null
+  }
+  get all() {
+    return [...this.players.values()]
+  }
+  get humans() {
+    return this.all.filter((a) => !a.bot)
+  }
+  get living() {
+    return this.all.filter((a) => a.alive)
+  }
+  broadcast(event, filter = () => true) {
+    for (let p of this.humans) if (filter(p)) this.send(p, event)
+  }
+  tell(p, text) {
+    if (!p.bot) this.send(p, { type: 'toast', text })
+  }
+  add(profile, bot = false) {
+    if (this.phase !== 'lobby') throw Error('Round underway. Join in the next lobby.')
+    if (this.humans.length >= this.settings.max) throw Error('Room full.')
+    if (!bot && this.all.length >= this.settings.max) {
+      let npc = this.all.find((q) => q.bot)
+      if (npc) this.players.delete(npc.id)
+    }
+    const id = 'u' + this.nextId++
+    let name = clean(profile.name) || 'Agent ' + id.slice(1)
+    if (this.all.some((a) => a.name.toLowerCase() === name.toLowerCase()))
+      name = name.slice(0, 13) + ' ' + id.slice(1)
+    const p = {
+      id,
+      bot,
+      name,
+      karma: 1000,
+      ping: 0,
+      hat: Math.floor(clamp(profile.hat, 0, hats.length - 1)),
+      color: colors.includes(profile.color) ? profile.color : colors[0],
+      emote: Math.floor(clamp(profile.emote, 0, emotes.length - 1)),
+      alive: false,
+      role: '',
+      input: {},
+      voice: '',
+      lastSeen: 0,
+    }
+    this.players.set(id, p)
+    if (!this.host) this.host = id
+    else if (!bot) this.settings.soloRole = 0
+    return p
+  }
+  fill() {
+    if (this.phase !== 'lobby') return
+    const target = this.settings.bots
+      ? Math.max(
+          0,
+          Math.min(this.settings.max, Math.max(this.settings.fillTo, this.humans.length + 1)) -
+            this.humans.length,
+        )
+      : 0
+    let bots = this.all.filter((p) => p.bot)
+    while (bots.length > target) this.players.delete(bots.pop().id)
+    while (bots.length < target) {
+      let n = bots.length
+      bots.push(
+        this.add(
+          {
+            name: names[n],
+            color: colors[(n + 1) % colors.length],
+            hat: (n + 1) % hats.length,
+            emote: n % 4,
+          },
+          true,
+        ),
+      )
+    }
+  }
+  configure(data) {
+    if (this.phase !== 'lobby' || !data) return
+    for (let [k, v] of Object.entries(data)) {
+      if (!Object.hasOwn(defaults, k)) continue
+      this.settings[k] = Object.hasOwn(ranges, k) ? Math.round(clamp(v, ...ranges[k])) : v === true
+    }
+    this.settings.max = Math.max(this.humans.length, this.settings.max)
+    this.settings.fillTo = Math.min(this.settings.max, this.settings.fillTo)
+    if (!this.settings.bots || this.humans.length !== 1) this.settings.soloRole = 0
+    if (!this.settings.special && this.settings.soloRole > 3) this.settings.soloRole = 0
+    this.fill()
+  }
+  leave(p) {
+    if (!this.players.has(p.id)) return
+    if (this.arena && p.alive) this.die(p, null, 'Disconnected')
+    if (this.arena) this.arena.unhaunt(p)
+    this.players.delete(p.id)
+    if (p.id === this.host) this.host = this.humans[0]?.id
+    if (!this.humans.length) {
+      this.close()
+      return
+    }
+    if (this.phase === 'prep' && this.living.length < 2) this.lobby()
+    this.fill()
+    this.checkWin()
+  }
+  close() {
+    this.arena?.close()
+    this.arena = null
+  }
+  lobby() {
+    this.close()
+    this.phase = 'lobby'
+    this.result = null
+    this.end = 0
+    for (let p of this.all)
+      Object.assign(p, {
+        role: '',
+        alive: false,
+        voice: '',
+        rb: null,
+        col: null,
+        possess: 0,
+        confirmed: false,
+      })
+    this.fill()
+  }
+  start() {
+    if (this.phase !== 'lobby') return
+    this.fill()
+    if (this.all.length < 2) {
+      this.tell(this.players.get(this.host), 'Invite another player or enable bots.')
+      return
+    }
+    this.round++
+    this.phase = 'prep'
+    this.end = this.now + this.settings.prep * 1000
+    this.mod = this.settings.mutators ? pick(mutations) : ''
+    this.arena = new Arena(this.settings.map, this.mod === mutations[0])
+    this.objects = []
+    this.events = []
+    this.wires = 0
+    this.trapEnd = 0
+    this.trapReady = 0
+    this.tested = null
+    this.invert = false
+    this.alarm = null
+    this.noise = null
+    this.result = null
+    this.loot = this.arena.map.loot
+      .filter(() => this.mod !== mutations[3])
+      .map(([x, y, z, item], id) => ({ x, y, z, item, id }))
+    this.all.forEach((p, i) => {
+      const [x, y, z] = this.arena.map.spawns[[0, 5, 11, 3, 14, 8, 9, 6, 13, 2, 16, 7, 10, 4, 15, 1][i]]
+      Object.assign(p, {
+        role: '',
+        alive: true,
+        confirmed: false,
+        voice: '',
+        yaw: Math.atan2(x, z),
+        pitch: y > 3 ? -0.28 : 0,
+        input: {},
+        hp: this.mod === mutations[1] ? 1 : 100,
+        credits: 0,
+        inv: ['magnet', 'crowbar', 'pistol'],
+        ammo: { pistol: 12 },
+        slot: 2,
+        reload: 0,
+        fire: 0,
+        action: 0,
+        emoting: 0,
+        flash: false,
+        words: '',
+        lastCall: 0,
+        scan: 0,
+        radar: 0,
+        mark: null,
+        warp: 0,
+        boom: 0,
+        hidden: false,
+        threats: new Map(),
+        target: null,
+        goal: null,
+        rethink: 0,
+        stuck: 0,
+        exitUntil: 0,
+        lastPush: null,
+        winded: false,
+        prev: null,
+        kills: 0,
+        shots: 0,
+        hits: 0,
+        finds: 0,
+        oldKarma: p.karma,
+        pulses: [],
+        pulsed: 0,
+        wounds: 0,
+        attacker: null,
+        brain: 0,
+        spent: 0,
+        cover: 0,
+        taunt: 0,
+      })
+      this.arena.spawn(p, point(x, y + 0.03, z))
+    })
+    this.arena.w.step()
+  }
+  reveal() {
+    this.phase = 'live'
+    this.started = this.now
+    this.end = this.now + this.settings.minutes * 60000
+    let roll = assign(
+      this.living.map((p) => p.id),
+      this.settings,
+    )
+    // Practice overrides are applied only to a lone human in a bot match.
+    if (this.settings.soloRole && this.humans.length === 1 && this.settings.bots) {
+      const wanted = training[this.settings.soloRole],
+        host = this.humans[0],
+        others = this.living.filter((q) => q.bot)
+      let donor = others.find((q) => roll.get(q.id) === wanted)
+      if (donor) roll.set(donor.id, roll.get(host.id))
+      roll.set(host.id, wanted)
+      if (![...roll.values()].some(traitor)) roll.set(others[0].id, 'Traitor')
+      if (![...roll.values()].some(good)) roll.set(others.at(-1).id, 'Innocent')
+      if (wanted === 'Hypnotist' && !Array.from(roll.values()).includes('Innocent'))
+        roll.set(others.at(-1).id, 'Innocent')
+    }
+    for (let p of this.living) {
+      p.role = roll.get(p.id)
+      p.voice = ''
+      if (traitor(p.role) || p.role === 'Detective') p.credits = this.mod === mutations[4] ? 4 : 2
+      if (p.role === 'Detective') this.give(p, 'scanner')
+      if (p.role === 'Hypnotist') this.give(p, 'defib')
+      if (p.bot && p.role === 'Detective' && p.credits) this.buy(p, 'armor')
+      if (p.bot && traitor(p.role) && p.credits && Math.random() < 0.48) this.buy(p, 'silenced_pistol')
+      p.brain = this.now + 3200 + randomInt(4200)
+      p.radar = this.now
+    }
+  }
+  checkWin() {
+    if (this.phase !== 'live') return
+    if (!this.living.some((p) => traitor(p.role))) this.finish('Innocents', 'The last traitor fell.')
+    else if (!this.living.some((p) => good(p.role)))
+      this.finish('Traitors', 'The innocent team was eliminated.')
+    else if (this.now >= this.end) this.finish('Innocents', 'The clock ran out.')
+  }
+  finish(winner, reason) {
+    if (this.phase !== 'live') return
+    this.phase = 'post'
+    this.end = this.now + 15000
+    const scores = this.all.map((p) => ({
+      ...publicInfo(p),
+      role: p.role,
+      kills: p.kills,
+      finds: p.finds,
+      accuracy: p.shots ? Math.round((p.hits / p.shots) * 100) : 0,
+      delta: p.karma - p.oldKarma,
+      alive: p.alive,
+    }))
+    const best = (fn) => {
+      let p = [...scores].sort((a, b) => fn(b) - fn(a))[0]
+      return fn(p) > 0 ? p.name : '—'
+    }
+    this.result = {
+      winner,
+      reason,
+      scores,
+      awards: [
+        best((p) => p.accuracy),
+        best((p) => (traitor(p.role) ? p.kills + Number(p.alive) : 0)),
+        best((p) => p.finds),
+      ],
+      events: this.events,
+    }
+    for (let p of this.all) {
+      p.voice = ''
+      p.emoting = this.now + 15000
+    }
+  }
+  give(p, item) {
+    if (!p.inv.includes(item)) p.inv.push(item)
+    if (guns[item]) p.ammo[item] = guns[item][3]
+  }
+  equip(p, slot) {
+    if (!p.inv[slot] || slot === p.slot) return
+    this.arena.release(p)
+    p.slot = slot
+    p.reload = 0
+  }
+  useUp(p, id) {
+    p.inv = p.inv.filter((k) => k !== id)
+    p.slot = 2
+    p.reload = 0
+  }
+  buy(p, id, timer) {
+    let list = traitor(p.role) ? shops.red : p.role === 'Detective' ? shops.blue : []
+    if (!list.includes(id) || !p.credits || p.inv.includes(id)) return
+    if (this.mod === mutations[3] && id === 'newton_launcher')
+      return this.tell(p, 'Heavy guns are disabled.')
+    p.credits--
+    this.give(p, id)
+    if (id === 'c4_bomb') p.fuse = clamp(timer, 45, 120)
+    if (!['radar', 'armor'].includes(id)) this.equip(p, p.inv.indexOf(id))
+    this.tell(p, label(id) + ' acquired.')
+  }
+  damage(v, k, n, why, instant = false) {
+    if (!v?.alive || this.phase !== 'live' || k?.role === 'Jester') return
+    if (!instant && v.inv.includes('armor')) n *= 0.65
+    if (!instant && k && k !== v && this.settings.karma) n *= Math.max(0.4, k.karma / 1000)
+    v.hp = Math.max(0, v.hp - Math.ceil(n))
+    v.wounds = this.now
+    if (k && k !== v) {
+      v.threats.set(k.id, this.now + 26000)
+      if (!v.cover || v.cover + 2500 < this.now) v.cover = this.now + 950
+      v.attacker = k
+    }
+    if (!v.bot) this.send(v, { type: 'hurt', from: k ? vec(k) : null })
+    if (v.hp <= 0) this.die(v, k, why)
+  }
+  die(v, k, why) {
+    if (!v.alive) return
+    let seen = this.living.filter(
+      (q) => q !== v && q !== k && distance(v, q) < 32 && this.arena.sight(eye(q), eye(v)),
+    )
+    v.alive = false
+    v.hp = 0
+    v.voice = ''
+    v.flash = false
+    v.boom = 0
+    v.warp = 0
+    v.input = {}
+    this.arena.removePlayer(v)
+    let info = {
+      id: v.id,
+      name: v.name,
+      role: v.role,
+      time: this.now,
+      why,
+      killer: k?.id,
+      last: v.words || 'No transmission',
+      witnesses: seen.map((q) => q.name),
+      blade: why === 'Tactical knife',
+    }
+    const o = this.arena.prop(up(v, 0.34), 'body', info)
+    o.rb.setAngvel(point(0.1, 1, 0.1), true)
+    if (k && k !== v) {
+      k.kills++
+      k.taunt = this.now + 5000
+      if ((good(k.role) && good(v.role)) || (traitor(k.role) && traitor(v.role)))
+        k.karma = Math.max(100, k.karma - 140)
+      else if (v.role !== 'Jester') k.karma = Math.min(1000, k.karma + 25)
+      if (info.blade) this.useUp(k, 'tactical_knife')
+      for (let q of seen) if (this.arena.sight(eye(q), eye(k))) q.threats.set(k.id, this.now + 30000)
+    }
+    this.events.push({
+      at: Math.floor((this.now - this.started) / 1000) || 0,
+      k: k?.name || 'World',
+      v: v.name,
+      why,
+      from: k ? vec(k) : null,
+      to: vec(v),
+    })
+    if (v.role === 'Jester' && ['Innocent', 'Detective'].includes(k?.role))
+      this.finish('Jester', v.name + ' baited ' + k.name + '.')
+  }
+  identify(p, ob) {
+    let info = ob.info,
+      v = this.players.get(info.id)
+    if (!info.confirmed) {
+      info.confirmed = true
+      if (v) v.confirmed = true
+      p.finds++
+      this.broadcast({ type: 'toast', text: p.name + ' identified ' + info.name + ' · ' + info.role })
+    }
+    if (!p.bot)
+      this.send(p, {
+        type: 'evidence',
+        details: {
+          name: info.name,
+          role: info.role,
+          why: info.why,
+          seconds: Math.floor((this.now - info.time) / 1000),
+          last: info.last,
+          witnesses: info.witnesses,
+          blade: info.blade,
+        },
+      })
+  }
+  pulse(p, people) {
+    p.pulses = people.map((q) => vec(q))
+    p.pulsed = this.now + 5300
+  }
+  revive(p, ob) {
+    let q = this.players.get(ob.info.id)
+    if (!q || q.alive || ob.info.role !== 'Innocent')
+      return this.tell(p, 'Only a fallen Innocent can be converted.')
+    let pos = ob.rb.translation()
+    this.arena.unhaunt(q)
+    this.arena.removeProp(ob)
+    this.arena.spawn(q, up(pos, 0.13))
+    Object.assign(q, {
+      role: 'Traitor',
+      alive: true,
+      confirmed: false,
+      hp: this.mod === mutations[1] ? 1 : 75,
+      slot: 2,
+      credits: 0,
+      voice: '',
+      input: {},
+      threats: new Map(),
+      target: null,
+      hidden: false,
+      brain: this.now + 2200,
+    })
+    this.useUp(p, 'defib')
+    this.tell(q, 'Revived by the Hypnotist. You now fight for the Traitors.')
+    this.events.push({
+      at: Math.floor((this.now - this.started) / 1000),
+      k: p.name,
+      v: q.name,
+      why: 'Brainwashed',
+      from: vec(p),
+      to: vec(q),
+    })
+  }
+  target(p, objects, r = 2.9) {
+    const a = eye(p),
+      v = direction(p.yaw, p.pitch)
+    return nearest(
+      objects.filter((o) => {
+        let l = distance(o, a),
+          d = move(o, a, -1),
+          dot = (v.x * d.x + v.y * d.y + v.z * d.z) / (l || 1)
+        return l <= r && (dot > 0.48 || l < 1.45) && this.arena.sight(a, o, true, o.link ? 0.31 : 0.08)
+      }),
+      a,
+    )
+  }
+  interact(p) {
+    let a = this.arena,
+      item = p.inv[p.slot],
+      hit = a.aim(p, item === 'binoculars' ? 95 : 3.35)?.obj
+    if (hit?.kind === 'body') {
+      this.identify(p, hit)
+      return
+    }
+    let device = this.target(
+      p,
+      this.objects.map((o) => ({ ...o, y: o.y + 0.25 })),
+    )
+    let obj = this.objects.find((o) => o.id === device?.id)
+    if (obj?.type === 'bomb') {
+      if (item === 'defuser') return this.disarm(p, obj)
+      if (!p.bot) this.send(p, { type: 'wires', id: obj.id, hint: obj.wire, end: obj.end })
+      return
+    }
+    let control = this.target(
+      p,
+      a.map.switches.filter((x) => !['secret', 'trap', 'camera'].includes(x.type) || traitor(p.role)),
+      3.2,
+    )
+    if (control) {
+      let { type, link } = control
+      if (type === 'door' || type === 'secret') {
+        if (this.trapEnd > this.now && link.startsWith('blast'))
+          return this.tell(p, 'Blast doors locked.')
+        a.toggle(link)
+        return
+      }
+      if (this.phase !== 'live') return this.tell(p, 'Available during the round.')
+      if (type === 'camera') {
+        if (!p.bot) this.send(p, { type: 'camera' })
+        return
+      }
+      if (type === 'trap') {
+        if (this.trapReady > this.now) return this.tell(p, 'Trap cooling down.')
+        this.trapEnd = this.now + 8500
+        this.trapReady = this.now + 37000
+        this.trapper = p
+        if (this.settings.map === 1) {
+          a.toggle('blast-5.5', false)
+          a.toggle('blast5.5', false)
+        } else a.toggle('pit', true)
+        this.broadcast({ type: 'fx', effect: 'alarm', pos: [0, 1, 0] })
+        return
+      }
+      if (type === 'test') {
+        this.tested = {
+          red: traitor(p.role) !== this.invert,
+          until: this.now + 5500,
+          name: p.hidden ? 'Unknown' : p.name,
+        }
+        this.broadcast({ type: 'fx', effect: 'test', pos: vec(control) })
+        return
+      }
+    }
+    let l = nearest(this.loot, p)
+    if (l && distance(l, p) < 2.6 && a.sight(eye(p), up(l, 0.4), true)) this.take(p, l)
+  }
+  take(p, l) {
+    this.give(p, l.item)
+    this.equip(p, p.inv.indexOf(l.item))
+    this.loot = this.loot.filter((q) => q !== l)
+    this.tell(p, 'Picked up ' + label(l.item))
+  }
+  disarm(p, b) {
+    this.objects = this.objects.filter((o) => o !== b)
+    this.broadcast({ type: 'toast', text: p.name + ' defused a charge.' })
+  }
+  cut(p, id, wire) {
+    let b = this.objects.find((q) => q.id === id && q.type === 'bomb')
+    if (!b || distance(p, b) > 3 || !this.arena.sight(eye(p), up(b, 0.2), true)) return
+    if (wire === b.wire) this.disarm(p, b)
+    else b.end = this.now + 500
+  }
+  explode(origin, owner, r, why) {
+    this.broadcast({ type: 'fx', effect: 'blast', pos: vec(origin) })
+    for (let v of this.living) {
+      let d = distance(origin, up(v, 0.72))
+      if (d < r)
+        this.damage(
+          v,
+          owner,
+          (d < r * 0.46 ? 200 : 165 * (1 - d / r)) *
+            (this.arena.sight(up(origin, 0.55), up(v, 0.7), true) ? 1 : 0.25),
+          why,
+        )
+    }
+    for (let o of this.arena.props.values())
+      if (distance(origin, o.rb.translation()) < r)
+        o.rb.setLinvel(move(point(0, 6, 0), move(o.rb.translation(), origin, -1), 1.75), true)
+  }
+  gadget(p, id, alt) {
+    let a = this.arena,
+      ob = a.aim(p, id === 'poltergeist' || id === 'binoculars' ? 96 : 3.4)?.obj
+    if (id === 'magnet') {
+      if (p.holding) a.release(p, !alt)
+      else if (!alt && ob?.rb && !ob.owner && !ob.ghost) {
+        p.holding = ob.id
+        ob.owner = p.id
+      }
+      return
+    }
+    if (this.phase !== 'live') return
+    let device = this.objects.find((o) => distance(p, o) < 2.9 && a.sight(eye(p), up(o, 0.25), true))
+    if (id === 'scanner') {
+      let k = this.players.get(ob?.info?.killer || device?.owner)
+      if (k?.alive) {
+        this.pulse(p, [k])
+        this.tell(p, 'DNA trace locked for 5 seconds.')
+      } else this.tell(p, 'No live trace. Aim at a body or approach a charge.')
+    } else if (id === 'defib' && ob?.info && p.role === 'Hypnotist') this.revive(p, ob)
+    else if (id === 'defuser' && device?.type === 'bomb') this.disarm(p, device)
+    else if (id === 'binoculars' && ob?.info) this.identify(p, ob)
+    else if (id === 'disguiser') {
+      p.hidden = !p.hidden
+      this.tell(p, p.hidden ? 'Identity masked.' : 'Identity visible.')
+    } else if (id === 'poltergeist' && ob?.rb) {
+      ob.curse = this.now + 200
+      this.tell(p, 'Prop haunted.')
+    } else if (id === 'teleporter') {
+      if (alt && p.ground) {
+        p.mark = up(p)
+        this.tell(p, 'Return point set.')
+      } else if (p.mark && !p.warp) p.warp = this.now + 1100
+      else this.tell(p, 'Right-click on solid ground to set an anchor.')
+    } else if (id === 'c4_bomb' || id === 'health_station') {
+      if (!p.ground) return
+      this.objects.push({
+        ...up(p, 0.03),
+        id: ++this.wires,
+        owner: p.id,
+        type: id === 'c4_bomb' ? 'bomb' : 'station',
+        end: this.now + (p.fuse || 45) * 1000,
+        wire: randomInt(4),
+        tripped: false,
+      })
+      this.useUp(p, id)
+    } else if (id === 'sabotage') {
+      if (device?.type === 'station') {
+        device.tripped = true
+        device.owner = p.id
+      } else if (
+        this.target(
+          p,
+          a.map.switches.filter((c) => c.type === 'test'),
+        )
+      )
+        this.invert = true
+      else return this.tell(p, 'Approach a tester or health station.')
+      this.useUp(p, id)
+      this.tell(p, 'Sabotage armed.')
+    } else if (id === 'jihad' && !p.boom) {
+      p.boom = this.now + 2000
+      this.broadcast({ type: 'fx', effect: 'cry', pos: vec(p) })
+    }
+  }
+  reload(p) {
+    let id = p.inv[p.slot],
+      cap = guns[id]?.[3]
+    if (cap && !p.reload && p.ammo[id] < cap) p.reload = this.now + (id === 'shotgun' ? 1800 : 1350)
+  }
+  shoot(p, alt = false, extra = 0) {
+    let id = p.inv[p.slot],
+      g = guns[id]
+    if (p.fire > this.now || p.reload || !id) return
+    if (!g) {
+      p.fire = this.now + 350
+      return this.gadget(p, id, alt)
+    }
+    if (alt || this.phase !== 'live') return
+    let [name, dmg, delay, cap, count, spread, len] = g
+    if (cap && !p.ammo[id]) {
+      this.reload(p)
+      return
+    }
+    if (cap) p.ammo[id]--
+    p.fire = this.now + delay
+    p.shots++
+    let a = this.arena,
+      origin = eye(p),
+      quiet = id === 'silenced_pistol' || !cap,
+      hitAny = false,
+      impacts = []
+    if (!quiet) this.noise = { ...up(p), until: this.now + 3500 }
+    for (let j = 0; j < count; j++) {
+      let jitter = () =>
+        (Math.random() - 0.5) * 2 * (spread + extra + (p.moving && !p.crouch ? 0.009 : 0))
+      let d = direction(p.yaw + jitter(), p.pitch + jitter()),
+        hit = a.ray(origin, d, len, p)
+      let obj = hit?.obj,
+        v = obj?.p
+      if (!hit) {
+        if (!quiet) impacts.push([vec(move(origin, d, len)), null, false])
+        continue
+      }
+      impacts.push([vec(hit.pos), vec(hit.normal), !!v])
+      if (obj?.key?.startsWith('glass') && p.role !== 'Jester') {
+        a.toggle(obj.key, true)
+        this.broadcast({ type: 'fx', effect: 'glass', pos: vec(hit.pos) })
+      }
+      if (v?.alive && p.role !== 'Jester') {
+        hitAny = true
+        if (id === 'newton_launcher') {
+          v.boost = move(point(0, 5, 0), d, 23)
+          v.vy = 6
+          v.lastPush = { p, at: this.now }
+          continue
+        }
+        if (id === 'golden_deagle' && good(v.role)) {
+          this.damage(p, p, 2000, 'Golden Deagle · misjudgment', true)
+          break
+        }
+        let head = hit.pos.y - v.y > (v.crouch ? 0.91 : 1.43)
+        let critical =
+          (id === 'tactical_knife' && Math.cos(p.yaw - v.yaw) > 0.38) ||
+          (id === 'golden_deagle' && traitor(v.role))
+        this.damage(v, p, critical ? 2000 : dmg * (head && cap ? 1.85 : 1), name, critical)
+        if (quiet) continue
+        for (let w of this.living)
+          if (
+            w !== p &&
+            w !== v &&
+            distance(w, p) < 24 &&
+            a.sight(eye(w), origin) &&
+            a.sight(eye(w), up(v, 1))
+          )
+            w.threats.set(p.id, this.now + 23000)
+      } else if (obj?.rb && p.role !== 'Jester')
+        obj.rb.applyImpulse(move(point(0, 0, 0), d, id === 'newton_launcher' ? 150 : 7), true)
+    }
+    if (hitAny) {
+      p.hits++
+      if (!p.bot) this.send(p, { type: 'hit' })
+    }
+    this.broadcast(
+      { type: 'shot', id: p.id, weapon: id, origin: vec(origin), impacts, quiet },
+      (q) => !quiet || distance(q, p) < 9 || q.id === p.id,
+    )
+  }
+  bot(p) {
+    const now = this.now,
+      a = this.arena
+    if (this.seq % 5 === Number(p.id.slice(1)) % 5 || !p.goal) {
+      if (!(p.exitUntil > now) && (now > p.rethink || !p.goal || distance(p, p.goal) < 1.4)) {
+        let loot = nearest(
+          this.loot.filter((l) => !p.inv.includes(l.item) && Math.abs(p.y - l.y) < 2.2),
+          p,
+        )
+        let found = [...a.props.values()].find(
+          (b) =>
+            b.info &&
+            !b.info.confirmed &&
+            distance(p, b.rb.translation()) < 10 &&
+            a.sight(eye(p), b.rb.translation(), true),
+        )
+        let candidates = a.map.patrol
+          .map(([x, y, z]) => point(x, y, z))
+          .filter(
+            (o) => Math.abs(o.y - p.y) < 2.5 && distance(o, p) > 3 && a.sight(eye(p), up(o, 1), true),
+          )
+        if (p.y < -2.3 && (!found || this.seq % 2 === 0)) {
+          let sx = p.x < 0 ? -18 : 18
+          if (Math.abs(p.x) < 11) p.goal = point(sx * 0.83, -4, -5.9)
+          else if (Math.abs(p.x - sx) < 1.52 && p.z <= -3.74) {
+            p.goal = point(sx, 0, 6)
+            p.exitUntil = now + 3900
+          } else p.goal = point(sx, -4, -5.65)
+        } else if (found) p.goal = found.rb.translation()
+        else if (loot && distance(p, loot) < 12 && a.sight(eye(p), up(loot, 0.34), true)) p.goal = loot
+        else if (this.noise?.until > now && Math.random() < 0.55) p.goal = this.noise
+        else if (this.phase === 'live' && traitor(p.role) && Math.random() < 0.6)
+          p.goal =
+            nearest(
+              this.living.filter((q) => !apparent(q.role) && q !== p),
+              p,
+            ) || point(0, 0, 10)
+        else p.goal = candidates.length ? pick(candidates) : point(0, p.y, 10)
+        p.rethink = now + 3000 + randomInt(3400)
+      }
+      const l = nearest(this.loot, p)
+      if (l && distance(p, l) < 1.9 && a.sight(eye(p), up(l, 0.2), true)) this.take(p, l)
+      const bodies = [...a.props.values()].filter(
+        (o) => o.info && !o.info.confirmed && distance(o.rb.translation(), p) < 2.6,
+      )
+      for (let b of bodies) if (a.sight(eye(p), b.rb.translation(), true)) this.identify(p, b)
+      let hit = a.aim(p, 2.2)?.obj
+      if (
+        hit?.key &&
+        hit.key !== 'pit' &&
+        hit.key !== 'hidden' &&
+        !hit.key.startsWith('glass') &&
+        this.trapEnd < now
+      )
+        a.toggle(hit.key, true)
+      if (now > p.brain && this.phase === 'live') {
+        const bad = traitor(p.role)
+        let targets = this.living.filter(
+          (q) =>
+            q !== p &&
+            ((bad && !apparent(q.role)) || p.threats.get(q.id) > now) &&
+            distance(q, p) < 38 &&
+            a.sight(eye(p), up(q, q.crouch ? 0.8 : 1.1)),
+        )
+        let target = nearest(targets, p)
+        if (!target && bad && this.living.every((q) => apparent(q.role)))
+          target = nearest(
+            this.living.filter((q) => q !== p && !traitor(q.role) && a.sight(eye(p), eye(q))),
+            p,
+          )
+        if (target !== p.target) p.aimTime = now + 420 + randomInt(550)
+        p.target = target
+        if (target && p.cover > now && !(p.exitUntil > now)) {
+          let hiding = candidatesForCover(p, target, a)
+          if (hiding) p.goal = hiding
+        }
+      }
+      if (p.prev && distance(p.prev, p) < 0.18 && p.input.f && !(p.exitUntil > now)) {
+        p.stuck = now + 630
+        p.side = Math.random() < 0.5 ? -1 : 1
+        p.rethink = 0
+      }
+      p.prev = up(p)
+    }
+    let target = p.target?.alive ? p.target : null
+    const fight = target && now > p.cover && !(p.exitUntil > now),
+      at = fight ? up(target, target.crouch ? 0.76 : 1.1) : up(p.goal, 1.25)
+    let look = aiming(eye(p), at)
+    p.yaw = look.yaw
+    p.pitch = clamp(look.pitch, -1.32, 1.32)
+    p.input = {
+      f: fight ? (distance(p, target) > 13 ? 1 : 0) : 1,
+      s: fight ? Math.sin(now / 610 + Number(p.id.slice(1))) : p.stuck > now ? p.side : 0,
+      jump: p.stuck > now && p.ground,
+      crouch: p.y < -2 && p.stuck > now,
+    }
+    if (fight && now >= p.aimTime && p.role !== 'Jester') {
+      if (p.slot < 2) p.slot = 2
+      this.shoot(p, false, 0.044 + Math.random() * 0.056)
+      p.aimTime = now + 220 + randomInt(410)
+    }
+  }
+  control(p, m) {
+    if (m.type === 'config' && p.id === this.host) return this.configure(m.settings)
+    if (m.type === 'start' && p.id === this.host) return this.start()
+    if (m.type === 'lobby' && p.id === this.host && this.phase !== 'lobby') return this.lobby()
+    if (m.type === 'voice') {
+      p.voice =
+        m.mode === 'radio' && p.alive && traitor(p.role) ? 'radio' : m.mode === 'talk' ? 'talk' : ''
+      p.voiceTime = this.now
+      return
+    }
+    if (m.type === 'say' && this.now - (p.lastSay || 0) > 650) {
+      let text = String(m.text || '')
+        .trim()
+        .replace(/[<>\x00-\x1f]/g, '')
+        .slice(0, 120)
+      if (text) {
+        p.words = text
+        p.lastSay = this.now
+        this.broadcast(
+          { type: 'chat', name: p.name, text },
+          (q) => p.alive || !q.alive || this.phase !== 'live',
+        )
+      }
+      return
+    }
+    if (!['prep', 'live'].includes(this.phase)) return
+    if (m.type === 'input') {
+      p.yaw = clamp(m.yaw, -1e5, 1e5)
+      p.pitch = clamp(m.pitch, -1.54, 1.54)
+      p.lastSeen = this.now
+      p.input = {
+        f: clamp(m.f, -1, 1),
+        s: clamp(m.s, -1, 1),
+        lean: clamp(m.lean, -1, 1),
+        jump: !!m.jump,
+        fast: !!m.fast,
+        crouch: !!m.crouch,
+        rotate: !!m.rotate,
+      }
+      return
+    }
+    if (!p.alive) {
+      if (m.type === 'possess' && this.now > (p.lastGhost || 0) + 250) {
+        p.lastGhost = this.now
+        if (p.possess) this.arena.unhaunt(p)
+        else {
+          let o = this.arena.props.get(m.id)
+          if (o && !o.ghost && !o.owner && !o.info) {
+            p.possess = o.id
+            o.ghost = p.id
+          }
+        }
+      }
+      return
+    }
+    if (m.type === 'slot' && Number.isInteger(m.slot)) this.equip(p, m.slot)
+    if (m.type === 'flash' && this.now > (p.lastFlash || 0) + 180) {
+      p.flash = !p.flash
+      p.lastFlash = this.now
+    }
+    if (m.type === 'fire') this.shoot(p, !!m.alt)
+    if (m.type === 'reload') this.reload(p)
+    if (m.type === 'use' && this.now >= p.action) {
+      p.action = this.now + 320
+      this.interact(p)
+    }
+    if (m.type === 'taunt' && this.now < p.taunt) p.emoting = this.now + 2200
+    if (m.type === 'call' && Number.isInteger(m.n) && calls[m.n] && this.now - p.lastCall >= 1400) {
+      let q = this.arena.aim(p, 65)?.obj?.p
+      p.words = calls[m.n].replace('@', q && !q.hidden ? q.name : 'someone')
+      p.lastCall = this.now
+      this.broadcast({ type: 'chat', name: p.name, text: p.words, radio: true })
+    }
+    if (this.phase !== 'live') return
+    if (m.type === 'buy' && typeof m.item === 'string') this.buy(p, m.item, m.timer)
+    if (m.type === 'wire') this.cut(p, m.id, m.wire)
+  }
+  step(now) {
+    this.now = now
+    this.seq++
+    for (let p of this.humans) if (now - p.voiceTime > 1800) p.voice = ''
+    if (this.phase === 'lobby') return
+    if (this.phase === 'post') {
+      if (now >= this.end) this.lobby()
+      return
+    }
+    if (this.phase === 'prep' && now >= this.end) this.reveal()
+    let a = this.arena
+    if (this.trapEnd && this.trapEnd <= now) {
+      this.trapEnd = 0
+      if (this.settings.map === 1) {
+        a.toggle('blast-5.5', true)
+        a.toggle('blast5.5', true)
+      } else a.toggle('pit', false)
+    }
+    if (this.tested && now > this.tested.until) this.tested = null
+    for (let p of this.all) {
+      if (this.phase === 'post') return
+      if (!p.bot && now - p.lastSeen > 400) p.input = {}
+      if (!p.alive) {
+        if (p.possess) a.haunt(p)
+        continue
+      }
+      if (p.reload && p.reload <= now) {
+        let id = p.inv[p.slot]
+        p.ammo[id] = guns[id]?.[3] || 0
+        p.reload = 0
+      }
+      if (p.bot) this.bot(p)
+      if (p.warp && now >= p.warp) {
+        p.warp = 0
+        p.rb.setTranslation(up(p.mark, p.crouch ? 0.61 : 0.89), true)
+        Object.assign(p, p.mark)
+        p.vy = 0
+      }
+      let fall = a.walk(p)
+      if (fall > 0) this.damage(p, now - p.lastPush?.at < 4000 ? p.lastPush.p : null, fall, 'Impact')
+      if (!p.alive) continue
+      if (
+        this.trapEnd &&
+        this.settings.map === 1 &&
+        p.y >= -0.15 &&
+        p.y < 4 &&
+        Math.abs(p.x) < 5.5 &&
+        Math.abs(p.z) < 5.5
+      )
+        this.damage(p, this.trapper, 1, 'Reactor gas')
+      if (
+        this.trapEnd &&
+        this.settings.map !== 1 &&
+        p.y < -2.5 &&
+        Math.abs(p.x) < 2.5 &&
+        Math.abs(p.z) < (this.settings.map ? 4 : 2.5)
+      )
+        this.damage(p, this.trapper, 150, 'Pit trap')
+      if (p.y < -10) this.damage(p, null, 500, 'Fall')
+      if (p.boom && now >= p.boom) {
+        p.boom = 0
+        this.explode(p, p, 14, 'Jihad bomb')
+        if (p.alive) this.damage(p, p, 500, 'Jihad bomb', true)
+      }
+      if (p.inv.includes('radar') && now >= p.radar) {
+        this.pulse(
+          p,
+          this.living.filter((q) => q !== p),
+        )
+        p.radar = now + 30000
+      }
+    }
+    for (let b of [...this.objects]) {
+      if (b.type === 'bomb' && now >= b.end) {
+        this.explode(b, this.players.get(b.owner), 15, 'C4 charge')
+        this.objects.splice(this.objects.indexOf(b), 1)
+      }
+      if (b.type === 'station' && this.seq % 10 === 0) {
+        let near = this.living.filter((p) => distance(p, b) < 3.25 && a.sight(up(b, 0.35), eye(p), true))
+        if (b.tripped && near.some((p) => good(p.role))) {
+          this.explode(b, this.players.get(b.owner), 9, 'Sabotage')
+          this.objects.splice(this.objects.indexOf(b), 1)
+        } else if (this.mod !== mutations[1]) for (let p of near) p.hp = Math.min(100, p.hp + 4)
+      }
+    }
+    a.step(now)
+    this.checkWin()
+  }
+  frame() {
+    return {
+      type: 'state',
+      code: this.code,
+      host: this.host,
+      settings: this.settings,
+      phase: this.phase,
+      now: this.now,
+      round: this.round,
+      end: this.end,
+      mod: this.mod,
+      ...(this.arena
+        ? {
+            props: this.arena.snapshot(),
+            panels: this.arena.open,
+            loot: this.loot,
+            devices: this.objects.map(({ x, y, z, type, id, end }) => ({ x, y, z, type, id, end })),
+            trap: this.trapEnd,
+            tested: this.tested,
+            result: this.result,
+          }
+        : {}),
+    }
+  }
+  snapshot(p, base = this.frame()) {
+    const active = !!this.arena,
+      post = this.phase === 'post',
+      radio = traitor(p.role) && p.alive
+    const roster = this.all.map((q) => {
+      let publicRole =
+        post || q === p || q.confirmed || (!p.alive && active)
+          ? q.role
+          : q.role === 'Detective'
+            ? 'Detective'
+            : ''
+      let state = q.alive ? 'Alive' : q.confirmed || !p.alive || post ? 'Confirmed dead' : 'MIA'
+      let ally = radio && apparent(q.role) && q !== p
+      let voice =
+        (this.phase === 'lobby' || post || q.alive === p.alive) && (q.voice !== 'radio' || radio)
+          ? q.voice
+          : ''
+      let unit = { ...publicInfo(q), voice, role: publicRole, state, ally, karma: q.karma }
+      if (active && q.alive)
+        Object.assign(unit, {
+          pos: vec(q),
+          yaw: +q.yaw.toFixed(4),
+          pitch: +q.pitch.toFixed(4),
+          c: q.crouch,
+          lean: q.lean,
+          speed: q.moving,
+          held: q.inv[q.slot],
+          flash: q.flash,
+          hidden: q.hidden,
+          emote: q.emoting > this.now ? q.emote : -1,
+        })
+      return unit
+    })
+    const me = active
+      ? {
+          id: p.id,
+          role: p.role,
+          alive: p.alive,
+          hp: p.hp,
+          inv: p.inv,
+          slot: p.slot,
+          ammo: p.ammo[p.inv[p.slot]],
+          reload: p.reload,
+          stamina: Math.round(p.stamina),
+          ect: Math.round(p.ect),
+          possess: p.possess,
+          credits: p.credits,
+          holding: p.holding,
+          hidden: p.hidden,
+          warp: p.warp,
+          boom: p.boom,
+          taunt: p.taunt,
+          pulses: p.pulsed > this.now ? p.pulses : [],
+          radio: radio
+            ? this.humans.filter((q) => q !== p && traitor(q.role) && q.alive).map((q) => q.id)
+            : [],
+        }
+      : { id: p.id }
+    return { ...base, roster, me }
+  }
+}
+function candidatesForCover(p, target, a) {
+  let options = []
+  for (let o of a.props.values()) {
+    let pos = o.rb.translation()
+    if (o.info || distance(pos, p) > 6) continue
+    let pt = move(pos, direction(aiming(target, pos).yaw), 1.2)
+    pt.y = p.y
+    if (a.sight(eye(p), up(pt, 1.3))) options.push(pt)
+  }
+  return nearest(options, p)
+}

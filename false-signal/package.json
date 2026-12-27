@@ -1,0 +1,31 @@
+{
+  "name": "false-signal",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "assets": "node scripts/bake.js",
+    "test:voice": "node test/voice.mjs",
+    "materials": "node scripts/materials.js",
+    "format": "prettier --write server.js src/*.js public/*.js public/*.css public/*.html scripts/*.js test/*.js test/*.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.18.0",
+    "@fontsource/barlow": "^5.2.5",
+    "@fontsource/barlow-condensed": "^5.2.5",
+    "@fontsource/ibm-plex-mono": "^5.2.5",
+    "selfsigned": "^3.0.1",
+    "three": "0.180.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.55.0",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.10.3"
+  }
+}

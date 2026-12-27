@@ -1,0 +1,18 @@
+{
+  "op": "01a2b9c2-38a9-7450-b4bc-301b609f87d2",
+  "optex": "01a2b9c3-e8ae-701e-a1c3-a1d77982da2d",
+  "art": "01a2b9c3-00d7-77d2-8c79-03c3271ffaa2",
+  "cobblestone_albedo": "01a2b9c4-6a14-7353-b234-6ba7a665a48d",
+  "oak_wood_albedo": "01a2b9c4-ea11-77f9-afa3-42c37ca813f2",
+  "concrete_bunker_albedo": "01a2b9c5-4f58-74d7-95b3-97604c5ec584",
+  "snow_metal_albedo": "01a2b9c5-c8aa-72b4-89f4-0cbbd09455e1",
+  "carpet_royal_albedo": "01a2b9c6-2811-7052-8602-f5224e000cdb",
+  "sandstone_temple_albedo": "01a2b9c6-c1b1-753d-aee6-a2357af4dc7c",
+  "skybox_twilight": "01a2b9c7-2372-77fe-a5d6-18f93cc84c53",
+  "skybox_blizzard": "01a2b9c7-83f7-7451-9f1d-5fc7731972e0",
+  "icon_innocent": "01a2b9c7-e247-74ab-9c2c-18bc96485234",
+  "icon_detective": "01a2b9c8-4738-75af-a148-30e8f82ceae7",
+  "icon_traitor": "01a2b9c8-b2a4-7436-9b68-5471ad65bd7f",
+  "icon_jester": "01a2b9c9-04dd-75cc-ab92-fcadec508559",
+  "icon_hypnotist": "01a2b9c9-55d1-77eb-a30d-61f829f48c75"
+}

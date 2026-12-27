@@ -1,0 +1,167 @@
+export const maps = ['Blackwood Manor', 'Outpost Frostbite', 'Sunken Temple']
+export const areas = [
+  'Estate grounds • Twilight',
+  'Research base • Snowfall',
+  'Temple ruins • High noon',
+]
+export const hats = [
+  'None',
+  'Detective Fedora',
+  'Jester Hat',
+  'Tactical Helmet',
+  'Plague Mask',
+  'Cyber Visor',
+]
+export const emotes = ['Salute', 'Wave', 'Triumph', 'Bow']
+export const colors = [
+  '#557580',
+  '#415c92',
+  '#763e4c',
+  '#9e6739',
+  '#657752',
+  '#62518c',
+  '#353942',
+  '#b9b7ae',
+]
+export const defaults = {
+  map: 0,
+  max: 8,
+  soloRole: 0,
+  fillTo: 6,
+  minutes: 5,
+  prep: 30,
+  ratio: 25,
+  detective: 4,
+  special: true,
+  mutators: false,
+  karma: true,
+  global: false,
+  bots: true,
+}
+export const ranges = {
+  map: [0, 2],
+  max: [4, 16],
+  soloRole: [0, 6],
+  fillTo: [4, 16],
+  minutes: [3, 10],
+  prep: [15, 45],
+  ratio: [15, 40],
+  detective: [3, 16],
+}
+export const roles = {
+  Innocent: ['#5ee5a5', 'Find evidence, identify the traitors and survive the clock.'],
+  Detective: ['#59c7ff', 'Your badge is public. Scan evidence and protect the innocent.'],
+  Traitor: ['#ff5043', 'Eliminate the innocent team. Check the identities of apparent allies.'],
+  Jester: ['#ff87bf', 'Get killed by an Innocent or Detective to win. You deal no damage.'],
+  Hypnotist: [
+    '#fe7846',
+    'Eliminate the innocent team. Use the defibrillator to convert a fallen Innocent.',
+  ],
+  Glitch: ['#86ebc2', 'You appear as an ally to traitors. Help the innocent team defeat them.'],
+}
+export const training = ['Random', ...Object.keys(roles)]
+export const traitor = (r) => r === 'Traitor' || r === 'Hypnotist'
+export const apparent = (r) => traitor(r) || r === 'Glitch' || r === 'Jester'
+export const good = (r) => !!roles[r] && !traitor(r) && r !== 'Jester'
+export const mutations = [
+  'Low Gravity',
+  'Sudden Death',
+  'Fog of War',
+  'Pistols & Knives Only',
+  'Double Credits',
+]
+export const calls = [
+  'Someone’s with me!',
+  'I’m with @',
+  'I found a body!',
+  'Don’t shoot, I’m Innocent!',
+  '@ is a Traitor!',
+  'Check the Tester!',
+]
+export const guns = {
+  pistol: ['Pistol', 24, 280, 12, 1, 0.008, 80],
+  shotgun: ['Shotgun', 14, 900, 6, 8, 0.09, 22],
+  smg: ['SMG', 14, 100, 28, 1, 0.026, 48],
+  sniper: ['Sniper', 84, 1250, 5, 1, 0.002, 152],
+  silenced_pistol: ['Silenced pistol', 31, 250, 12, 1, 0.004, 70],
+  golden_deagle: ['Golden Deagle', 50, 590, 6, 1, 0.004, 95],
+  tactical_knife: ['Tactical knife', 43, 520, 0, 1, 0, 2.25],
+  crowbar: ['Crowbar', 24, 420, 0, 1, 0, 2.45],
+  newton_launcher: ['Newton launcher', 0, 1400, 5, 1, 0.002, 45],
+}
+export const gear = {
+  magnet: ['Magneto-stick', 'Left to grab or throw, R to rotate, right to drop.'],
+  scanner: ['DNA scanner', 'Trace a body, embedded blade or armed charge.'],
+  defib: ['Brainwash defibrillator', 'Convert a fallen Innocent to your side. One use.'],
+  silenced_pistol: ['Silenced pistol', 'Quiet fire with no tracer.'],
+  tactical_knife: ['Tactical knife', 'Fatal from behind. Leaves a blade in the body.'],
+  c4_bomb: ['C4 charge', 'Set a timer in the shop. Plant at your feet.'],
+  jihad: ['Jihad bomb', 'A two-second warning precedes a fatal blast.'],
+  newton_launcher: ['Newton launcher', 'Launch a target over a ledge.'],
+  poltergeist: ['Poltergeist', 'Curse a prop or body with repeated impulses.'],
+  teleporter: ['Teleporter', 'Right to set your anchor. Left to warp back.'],
+  disguiser: ['Disguiser', 'Toggle your concealed identity.'],
+  radar: ['Radar', 'Automatically ping live players every 30 seconds.'],
+  sabotage: ['Sabotage kit', 'Rig a station or invert a tester. One use.'],
+  health_station: ['Health station', 'Deploy an area healing station.'],
+  golden_deagle: ['Golden Deagle', 'Fatal to traitors. A good target kills you instead.'],
+  defuser: ['Defuser', 'Instantly disarm a planted charge.'],
+  armor: ['Body armor', 'Passive 35% damage reduction.'],
+  binoculars: ['Remote binoculars', 'Zoom and identify a body at long range.'],
+}
+export const shops = {
+  red: [
+    'silenced_pistol',
+    'tactical_knife',
+    'c4_bomb',
+    'jihad',
+    'newton_launcher',
+    'poltergeist',
+    'teleporter',
+    'disguiser',
+    'radar',
+    'sabotage',
+  ],
+  blue: ['scanner', 'health_station', 'golden_deagle', 'defuser', 'armor', 'radar', 'binoculars'],
+}
+export const label = (id) => guns[id]?.[0] || gear[id]?.[0] || id
+export const weaponFiles = [
+  'pistol',
+  'silenced_pistol',
+  'golden_deagle',
+  'shotgun',
+  'smg',
+  'sniper',
+  'newton_launcher',
+  'crowbar',
+  'tactical_knife',
+  'c4_bomb',
+  'health_station',
+  'teleporter',
+]
+export const hatFiles = ['', 'fedora', 'jester_hat', 'tactical_helmet', 'plague_mask', 'cyber_visor']
+export const clamp = (v, a, b) => Math.min(b, Math.max(a, Number(v) || 0))
+export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+export const up = (p, h = 0) => ({ x: p.x, y: p.y + h, z: p.z })
+export const direction = (y, p = 0) => ({
+  x: -Math.sin(y) * Math.cos(p),
+  y: Math.sin(p),
+  z: -Math.cos(y) * Math.cos(p),
+})
+export const move = (a, b, s = 1) => ({ x: a.x + b.x * s, y: a.y + b.y * s, z: a.z + b.z * s })
+export const sizes = {
+  crate: [0.92, 0.92, 0.92],
+  barrel: [0.7, 1, 0.7],
+  chair: [0.62, 0.96, 0.62],
+  body: [0.53, 0.37, 1.62],
+}
+export const textures = [
+  'cobblestone',
+  'oak_wood',
+  'concrete_bunker',
+  'snow_metal',
+  'carpet_royal',
+  'sandstone_temple',
+]
+export const fmt = (seconds) =>
+  Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
