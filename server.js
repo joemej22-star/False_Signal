@@ -9,6 +9,7 @@ import { randomInt } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { Room } from './src/round.js'
 import { encodeFrame } from './public/frames.js'
+import { traitor } from './public/rules.js'
 const root = path.dirname(fileURLToPath(import.meta.url))
 const mounts = {
   '/three/': 'node_modules/three/',
@@ -130,7 +131,9 @@ export function createServer(tls = null) {
   }
   const server = tls ? https.createServer(tls, serve) : http.createServer(serve)
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32768, perMessageDeflate: false })
-  let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }]
+  let iceServers = [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] },
+  ]
   if (process.env.ICE_SERVERS) iceServers = JSON.parse(process.env.ICE_SERVERS)
   server.on('upgrade', (req, socket, head) => {
     try {
@@ -220,6 +223,21 @@ export function createServer(tls = null) {
           let to = room.players.get(data.to)
           if (!to || to === p || to.bot || !data.signal) return
           return send(to, { type: 'signal', from: p.id, signal: data.signal })
+        }
+        if (data.type === 'voiceData') {
+          if (typeof data.data !== 'string' || data.data.length === 0 || data.data.length > 24000) return
+          const rate = Number(data.rate)
+          if (!Number.isFinite(rate) || rate < 8000 || rate > 96000) return
+          const lobby = room.phase === 'lobby' || room.phase === 'post'
+          const radio = data.mode === 'radio' && p.alive && traitor(p.role) && !lobby
+          const payload = { type: 'voiceData', from: p.id, data: data.data, rate, mode: radio ? 'radio' : 'talk' }
+          for (const to of room.players.values()) {
+            if (to === p || to.bot || !to.socket) continue
+            if (!lobby && to.alive !== p.alive) continue
+            if (radio && !traitor(to.role)) continue
+            send(to, payload)
+          }
+          return
         }
         room.control(p, data)
       } catch (err) {

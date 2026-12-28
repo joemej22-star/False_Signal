@@ -240,6 +240,7 @@ function connect() {
         update(next)
       } else if (!resyncing) resyncing = send({ type: 'resync' })
     } else if (m.type === 'signal') audio.signal(m)
+    else if (m.type === 'voiceData') audio.receiveRelay(m)
     else if (m.type === 'left') reset()
     else if (m.type === 'toast' || m.type === 'error') {
       waiting = false
