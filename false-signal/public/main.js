@@ -235,7 +235,10 @@ function connect() {
     } else if ((m.type === 'shot' || m.type === 'fx') && view && inGame) {
       let v = view.cam.position,
         p = m.origin || m.pos
-      audio.cue(m.weapon || m.effect, Math.hypot(p[0] - v.x, p[1] - v.y, p[2] - v.z))
+      const d = Math.hypot(p[0] - v.x, p[1] - v.y, p[2] - v.z)
+      const local = view.cam.worldToLocal(v.clone().fromArray(p))
+      local.blocked = d > 3 && view.occluded(v, v.clone().fromArray(p))
+      audio.cue(m.weapon || m.effect, d, m.id === state.me.id ? null : local)
       view.event(m)
     }
   }
@@ -633,8 +636,7 @@ function update(s) {
         note('Eliminated. You can now spectate or haunt a prop.')
       }
       if (s.me.reload > 0 && !last?.me?.reload) {
-        audio.noise(0.15, 0.15, 4800)
-        audio.tone(400, 0.13, 0.045, 160, 0.16)
+        audio.reload(s.me.inv[s.me.slot], Math.max(0.1, (s.me.reload - s.now) / 1000))
       }
       audio.footsteps(s, view.cam.position)
       hud(s)

@@ -21,13 +21,21 @@ const types = {
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg',
+  '.wav': 'audio/wav',
+  '.json': 'application/json',
 }
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+function capacity(key, fallback, ceiling) {
+  const n = Number(process.env[key])
+  return Number.isInteger(n) && n > 0 ? Math.min(ceiling, n) : fallback
+}
 function code() {
   return Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join('')
 }
 export function createServer(tls = null) {
   const rooms = new Map()
+  const maxRooms = capacity('MAX_ROOMS', 48, 48)
+  const maxClients = capacity('MAX_CONNECTIONS', 256, 256)
   const serve = (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Permissions-Policy', 'microphone=(self), camera=()')
@@ -46,9 +54,9 @@ export function createServer(tls = null) {
     } catch {
       return fail()
     }
-    if (url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      return res.end(JSON.stringify({ ok: true, rooms: rooms.size }))
+    if (url === '/health' || url === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      return res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: true, rooms: rooms.size }))
     }
     if (url === '/') url = '/index.html'
     const mount = Object.keys(mounts).find((s) => url.startsWith(s))
@@ -62,7 +70,7 @@ export function createServer(tls = null) {
       res.writeHead(200, {
         'Content-Type': type,
         'Content-Length': stat.size,
-        'Cache-Control': /\.(glb|png|woff2)$/.test(file) ? 'public,max-age=86400' : 'no-cache',
+        'Cache-Control': /\.(glb|png|woff2|wav)$/.test(file) ? 'public,max-age=86400' : 'no-cache',
       })
       if (req.method === 'HEAD') return res.end()
       fs.createReadStream(file)
@@ -80,10 +88,11 @@ export function createServer(tls = null) {
         req.url !== '/ws' ||
         (req.headers.origin &&
           new URL(req.headers.origin).host !== req.headers.host &&
-          req.headers.origin !== process.env.PUBLIC_ORIGIN)
+          req.headers.origin !== process.env.PUBLIC_ORIGIN &&
+          req.headers.origin !== process.env.RENDER_EXTERNAL_URL)
       )
         return socket.destroy()
-      if (wss.clients.size >= 256) return socket.destroy()
+      if (wss.clients.size >= maxClients) return socket.destroy()
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
     } catch {
       socket.destroy()
@@ -137,7 +146,7 @@ export function createServer(tls = null) {
             .trim()
             .toUpperCase()
           if (data.type === 'create') {
-            if (rooms.size >= 48) throw Error('The server has reached capacity.')
+            if (rooms.size >= maxRooms) throw Error('The server has reached capacity.')
             do {
               id = code()
             } while (rooms.has(id))
@@ -220,7 +229,21 @@ if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
     }
   }
   const port = Number(process.env.PORT || 3000)
-  createServer(tls).server.listen(port, process.env.HOST || '0.0.0.0', () =>
-    console.log('False Signal  ' + (tls ? 'https' : 'http') + '://localhost:' + port),
+  const { server, wss } = createServer(tls)
+  server.listen(port, process.env.HOST || '0.0.0.0', () =>
+    console.log('False Signal listening on ' + (tls ? 'https' : 'http') + ' port ' + port),
   )
+  let shuttingDown = false
+  function shutdown() {
+    if (shuttingDown) return
+    shuttingDown = true
+    for (const ws of wss.clients) ws.close(1012, 'Server restarting')
+    server.close(() => process.exit(0))
+    setTimeout(() => {
+      for (const ws of wss.clients) ws.terminate()
+      process.exit(0)
+    }, 5000).unref()
+  }
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
 }

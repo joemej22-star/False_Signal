@@ -1,0 +1,103 @@
+{
+  "characters": {
+    "operative": "operative.glb",
+    "detective": "detective.glb"
+  },
+  "weapons": {
+    "pistol": {
+      "view": "pistol_view.glb",
+      "world": "pistol_world.glb",
+      "held": "pistol_held.glb"
+    },
+    "silenced_pistol": {
+      "view": "silenced_pistol_view.glb",
+      "world": "silenced_pistol_world.glb",
+      "held": "silenced_pistol_held.glb"
+    },
+    "golden_deagle": {
+      "view": "golden_deagle_view.glb",
+      "world": "golden_deagle_world.glb",
+      "held": "golden_deagle_held.glb"
+    },
+    "shotgun": {
+      "view": "shotgun_view.glb",
+      "world": "shotgun_world.glb",
+      "held": "shotgun_held.glb"
+    },
+    "smg": {
+      "view": "smg_view.glb",
+      "world": "smg_world.glb",
+      "held": "smg_held.glb"
+    },
+    "sniper": {
+      "view": "sniper_view.glb",
+      "world": "sniper_world.glb",
+      "held": "sniper_held.glb"
+    },
+    "tactical_knife": {
+      "view": "tactical_knife_view.glb",
+      "world": "tactical_knife_world.glb",
+      "held": "tactical_knife_held.glb"
+    },
+    "c4_bomb": {
+      "view": "c4_bomb_view.glb",
+      "world": "c4_bomb_world.glb",
+      "held": "c4_bomb_held.glb"
+    }
+  },
+  "sounds": {
+    "pistol": [
+      "glock18-1",
+      "glock18-2",
+      "clipout1",
+      "clipin1"
+    ],
+    "silenced_pistol": [
+      "usp1",
+      "usp2",
+      "usp_clipout",
+      "usp_clipin",
+      "usp_sliderelease"
+    ],
+    "golden_deagle": [
+      "deagle-1",
+      "deagle-2",
+      "de_clipout",
+      "de_clipin",
+      "de_deploy"
+    ],
+    "shotgun": [
+      "m3-1",
+      "m3_insertshell",
+      "m3_pump"
+    ],
+    "smg": [
+      "mp5-1",
+      "mp5-2",
+      "mp5_clipout",
+      "mp5_clipin",
+      "mp5_slideback"
+    ],
+    "sniper": [
+      "awp1",
+      "awp_clipout",
+      "awp_clipin",
+      "boltdown"
+    ],
+    "tactical_knife": [
+      "knife_slash1",
+      "knife_slash2",
+      "knife_stab",
+      "knife_hit1",
+      "knife_deploy1"
+    ],
+    "effects": [
+      "generic_reload",
+      "dryfire_pistol",
+      "dryfire_rifle",
+      "sg_explode",
+      "ric_metal-1",
+      "ric_conc-1"
+    ]
+  }
+}

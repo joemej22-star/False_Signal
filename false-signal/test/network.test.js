@@ -117,3 +117,38 @@ test('16 concurrent WebSockets receive individualized live snapshots at the nomi
   assert.ok(Math.min(...received) > 14)
   assert.ok(r.living.length === 16)
 })
+test('Render health check, converted model manifest and WAV content types are served', async (t) => {
+  const { address } = await local(t)
+  const url = 'http://' + address
+  const health = await fetch(url + '/healthz')
+  assert.deepEqual(await health.json(), { ok: true, rooms: 0 })
+  assert.equal(health.headers.get('cache-control'), 'no-store')
+  const head = await fetch(url + '/healthz', { method: 'HEAD' })
+  assert.equal(await head.text(), '')
+  const assets = [
+    ['/assets/classic/manifest.json', 'application/json'],
+    ['/assets/classic/pistol_view.glb', 'model/gltf-binary'],
+    ['/assets/audio/cs16/glock18-1.wav', 'audio/wav'],
+  ]
+  for (const [file, type] of assets) {
+    const r = await fetch(url + file)
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get('content-type'), type)
+    assert.ok((await r.arrayBuffer()).byteLength > 0)
+  }
+})
+test('Render external origin can upgrade through a rewritten Host without accepting unrelated origins', async (t) => {
+  const previous = process.env.RENDER_EXTERNAL_URL
+  process.env.RENDER_EXTERNAL_URL = 'https://false-signal-test.onrender.com'
+  t.after(() => {
+    if (previous === undefined) delete process.env.RENDER_EXTERNAL_URL
+    else process.env.RENDER_EXTERNAL_URL = previous
+  })
+  const { address } = await local(t)
+  const accepted = new WS('ws://' + address + '/ws', { origin: process.env.RENDER_EXTERNAL_URL })
+  await once(accepted, 'open')
+  accepted.close()
+  const rejected = new WS('ws://' + address + '/ws', { origin: 'https://unrelated.example' })
+  await once(rejected, 'error')
+  assert.notEqual(rejected.readyState, WS.OPEN)
+})

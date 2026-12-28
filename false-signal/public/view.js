@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { box, round, tube, ball, asset, outfit, prop, preload } from './models.js'
 import { label, traitor, roles, weaponFiles, clamp, direction, mutations } from './rules.js'
 import { layout } from './maps.js'
+import { classicWeapon, classicVersion, makeAnimator } from './classic-assets.js'
 // Collapse rigid subassemblies while leaving pivots and imported textured meshes intact.
 const batchCache = new Map()
 function batchObject(g, key) {
@@ -71,13 +72,18 @@ export function locker(canvas, user) {
   c.position.set(0, 1.09, 3.75)
   c.lookAt(0, 0.93, 0)
   let g = outfit(user.color, user.hat)
-  g.rotation.y = 2.68
+  const idle = makeAnimator(g)
+  idle?.play('idle')
+  let lastTime = performance.now()
+  g.rotation.y = 3.03
   s.add(g)
   const key = new T.DirectionalLight(0xd8eaff, 3.1),
     rim = new T.DirectionalLight(0xff4532, 3.5)
   key.position.set(-3, 5, 2)
   rim.position.set(3, 1, -2)
-  s.add(key, rim, new T.HemisphereLight(0xf3fcff, 0xb6caec, 1.45))
+  const fill = new T.DirectionalLight(0xd9eaff, 1.55)
+  fill.position.set(2, 2.4, 4)
+  s.add(key, rim, fill, new T.HemisphereLight(0xf3fcff, 0xb6caec, 1.7))
   const pad = new T.Mesh(
     new T.CylinderGeometry(0.68, 0.71, 0.058, 48),
     new T.MeshStandardMaterial({ color: 0x232b34 }),
@@ -104,6 +110,9 @@ export function locker(canvas, user) {
         c.aspect = w / h
         c.updateProjectionMatrix()
       }
+      const time = performance.now()
+      idle?.update(Math.min(0.08, (time - lastTime) / 1000))
+      lastTime = time
       g.position.y = 0.004 * Math.sin(performance.now() * 0.002)
       r.render(s, c)
     }
@@ -112,6 +121,7 @@ export function locker(canvas, user) {
   run()
   return () => {
     cancelAnimationFrame(frame)
+    idle?.dispose()
     r.dispose()
     r.forceContextLoss()
   }
@@ -521,10 +531,44 @@ function tool(id) {
     sabotage: 'c4_bomb',
   }
   let n = weaponFiles.includes(id) ? id : models[id] || 'teleporter'
-  return batchObject(asset(n), 'tool/' + n)
+  return classicWeapon(n, 'world') || batchObject(asset(n), 'tool/' + n)
 }
 function equip(g, id, first) {
-  let w = tool(id),
+  let legacy = classicWeapon(id, first ? 'view' : 'held')
+  if (legacy && first) {
+    const handle = new T.Group()
+    legacy.scale.x = -1 // GoldSrc view assets are authored left-handed.
+    handle.add(legacy)
+    handle.userData.classicView = true
+    handle.animator = makeAnimator(legacy)
+    handle.animator?.play('draw', { loop: false, duration: 0.4, fade: 0.02 })
+    g.add(handle)
+    return handle
+  }
+  if (legacy && !first && g.userData.classic === 'character') {
+    const hand = g.getObjectByName('RightHand')
+    if (hand) {
+      legacy.scale.setScalar(1.12)
+      hand.add(legacy)
+      return legacy
+    }
+  }
+  let w = batchObject(
+      asset(
+        weaponFiles.includes(id)
+          ? id
+          : {
+              magnet: 'magnet',
+              jihad: 'c4_bomb',
+              scanner: 'teleporter',
+              binoculars: 'teleporter',
+              poltergeist: 'newton_launcher',
+              defib: 'health_station',
+              sabotage: 'c4_bomb',
+            }[id] || 'teleporter',
+      ),
+      'held/' + id,
+    ),
     handle = new T.Group()
   handle.add(w)
   if (first) {
@@ -541,7 +585,16 @@ function equip(g, id, first) {
       handle.rotation.z = -0.32
       w.scale.setScalar(0.65)
     }
-  } else handle.position.set(0.235, 1.29, -0.474)
+  } else {
+    const hand = g.getObjectByName('RightHand')
+    if (hand && g.userData.classic === 'character') {
+      handle.rotation.set(0, Math.PI / 2, -Math.PI / 2)
+      handle.scale.setScalar(0.82)
+      hand.add(handle)
+      return handle
+    }
+    handle.position.set(0.235, 1.29, -0.474)
+  }
   g.add(handle)
   return handle
 }
@@ -568,9 +621,81 @@ function actor(q) {
   outline.renderOrder = 9
   outline.position.y = 0.94
   g.add(outline)
-  return { g, bones, outline, det: q.role === 'Detective' }
+  return {
+    g,
+    bones,
+    outline,
+    det: q.role === 'Detective',
+    animator: makeAnimator(g),
+    version: classicVersion,
+  }
 }
-function animate(a, q, t) {
+// Rotate a skinned joint toward a world-space direction, leaving its bind attachment intact.
+function aimAlong(bone, child, desired, weight = 1) {
+  if (!bone || !child || !bone.parent) return
+  bone.updateWorldMatrix(true, true)
+  const actual = child.getWorldPosition(V()).sub(bone.getWorldPosition(V()))
+  if (actual.lengthSq() < 1e-6 || desired.lengthSq() < 1e-6) return
+  const world = bone.getWorldQuaternion(new T.Quaternion())
+  const target = new T.Quaternion()
+    .setFromUnitVectors(actual.normalize(), desired.normalize())
+    .multiply(world)
+  const parent = bone.parent.getWorldQuaternion(new T.Quaternion()).invert()
+  bone.quaternion.slerp(parent.multiply(target), weight)
+  bone.updateMatrixWorld(true)
+}
+function armPose(g, side, upper, lower, strength = 1) {
+  const yaw = g.getWorldQuaternion(new T.Quaternion())
+  const arm = g.getObjectByName(side + 'UpperArm'),
+    elbow = g.getObjectByName(side + 'Forearm')
+  aimAlong(arm, elbow, V(...upper).applyQuaternion(yaw), strength)
+  aimAlong(elbow, g.getObjectByName(side + 'Hand'), V(...lower).applyQuaternion(yaw), strength)
+}
+function skinCorpse(o) {
+  if (!o.person?.userData.classic) return
+  o.g.updateMatrixWorld(true)
+  for (let i = 0; i < o.limbs.length; i++) {
+    const side = i < 2 ? 'Left' : 'Right',
+      leg = i % 2 === 1
+    const a = o.person.getObjectByName(side + (leg ? 'Thigh' : 'UpperArm'))
+    const b = o.person.getObjectByName(side + (leg ? 'Calf' : 'Forearm'))
+    const c = o.person.getObjectByName(side + (leg ? 'Foot' : 'Hand'))
+    const direction = V(0, 0, 1).applyQuaternion(o.limbs[i].quaternion)
+    aimAlong(a, b, direction.clone(), 0.66)
+    aimAlong(b, c, direction.clone(), 0.66)
+  }
+}
+function animate(a, q, t, dt) {
+  if (a.animator) {
+    const stance = q.c
+      ? q.speed > 0.5
+        ? 'crouchwalk'
+        : 'crouch'
+      : q.speed > 5
+        ? 'run'
+        : q.speed > 0.5
+          ? 'walk'
+          : 'idle'
+    const style = ['pistol', 'silenced_pistol', 'golden_deagle'].includes(q.held)
+      ? 'pistol'
+      : ['shotgun', 'smg', 'sniper', 'newton_launcher', 'poltergeist'].includes(q.held)
+        ? 'rifle'
+        : ['tactical_knife', 'crowbar'].includes(q.held)
+          ? 'knife'
+          : 'device'
+    a.animator.play(stance + '_' + style)
+    a.animator.update(dt)
+    a.g.rotation.set(q.emote === 3 ? -0.45 : 0, q.yaw, q.lean * 0.12, 'YXZ')
+    if (q.emote === 0) armPose(a.g, 'Right', [0.75, 0.2, -0.1], [-0.65, 0.95, -0.25], 0.9)
+    if (q.emote === 1) armPose(a.g, 'Right', [0.7, 0.75, 0], [Math.sin(t * 10) * 0.65, 1, 0], 0.9)
+    if (q.emote === 2) {
+      armPose(a.g, 'Left', [-0.7, 1, 0], [-0.15, 1, 0], 0.9)
+      armPose(a.g, 'Right', [0.7, 1, 0], [0.15, 1, 0], 0.9)
+    }
+    a.outline.scale.y = q.c ? 0.71 : 1
+    a.outline.position.y = q.c ? 0.66 : 0.94
+    return
+  }
   const [l, r, L, R] = a.bones
   if (!l || !r) return
   let step = Math.sin(t * (q.speed > 5 ? 14 : 10)) * Math.min(1, q.speed * 0.38)
@@ -656,11 +781,19 @@ export class View {
     this.sync(s)
   }
   disposeWorld() {
+    this.hand?.animator?.dispose()
+    this.hand?.removeFromParent()
+    this.hand = null
+    for (const a of this.actors?.values() || []) a.animator?.dispose()
     this.composer?.passes.forEach((p) => p.dispose())
     this.composer?.dispose()
     this.composer = null
     if (!this.scene) return
     this.scene.traverse((o) => {
+      if (o.userData.classicShared) {
+        if (o.userData.classicTint) o.material.dispose()
+        return
+      }
       if (o.isMesh || o.isPoints || o.isLine) {
         o.geometry.dispose()
         o.material.dispose()
@@ -715,8 +848,17 @@ export class View {
     this.s = s
     for (let [key, m] of Object.entries(this.terrain.panels)) m.visible = !s.panels[key]
     for (let [id, a] of this.actors)
-      if (!s.roster.some((q) => q.id === id && q.pos && a.det === (q.role === 'Detective'))) {
+      if (
+        !s.roster.some(
+          (q) =>
+            q.id === id && q.pos && a.det === (q.role === 'Detective') && a.version === classicVersion,
+        )
+      ) {
         this.scene.remove(a.g)
+        a.animator?.dispose()
+        a.g.traverse((n) => {
+          if (n.userData.classicTint) n.material.dispose()
+        })
         this.actors.delete(id)
       }
     for (let q of s.roster.filter((q) => q.pos)) {
@@ -728,11 +870,17 @@ export class View {
         this.scene.add(a.g)
       }
       if (q.held !== a.held) {
-        if (a.wep) a.g.remove(a.wep)
+        if (a.wep) a.wep.removeFromParent()
         a.wep = equip(a.g, q.held, false)
         a.held = q.held
       }
       a.tgt = q
+    }
+    if (this.assetVersion !== classicVersion) {
+      for (const item of this.items.values()) this.scene.remove(item)
+      this.items.clear()
+      this.assetVersion = classicVersion
+      this.current = ''
     }
     const exist = new Set()
     for (let arr of s.props) {
@@ -741,10 +889,11 @@ export class View {
       let o = this.phys.get(id)
       if (!o) {
         let g,
+          person,
           limbs = []
         if (k === 'body') {
           let q = s.roster.find((p) => p.id === arr[9]) || { color: '#40505c', hat: 0 }
-          let person = outfit(q.color, q.hat, q.role === 'Detective')
+          person = outfit(q.color, q.hat, q.role === 'Detective')
           for (let name of ['leftArm', 'leftLeg', 'rightArm', 'rightLeg']) {
             let part = person.getObjectByName(name),
               seg = new T.Group()
@@ -760,7 +909,7 @@ export class View {
           }
           g = new T.Group()
           person.rotation.x = -rad
-          person.position.z = 1.064
+          person.position.z = person.userData.classic ? 0.93 : 1.064
           g.add(person)
           if (arr[11]) {
             let knife = tool('tactical_knife')
@@ -769,7 +918,7 @@ export class View {
             g.add(knife)
           }
         } else g = batchObject(prop(k), 'prop/' + k)
-        o = { g, limbs }
+        o = { g, limbs, person }
         this.scene.add(g)
         pose(g, arr, 1, 2)
         this.phys.set(id, o)
@@ -793,6 +942,7 @@ export class View {
       if (!this.items.has(i.key)) {
         let g = tool(i.item)
         if (i.type) g.scale.setScalar(i.type === 'bomb' ? 1.4 : 2.6)
+        else if (g.userData.classic === 'world') g.scale.setScalar(1.35)
         g.position.set(i.x, i.y + (i.type ? 0.34 : 0.36), i.z)
         this.items.set(i.key, g)
         this.scene.add(g)
@@ -824,6 +974,14 @@ export class View {
     if (!this.scene) return
     if (m.type === 'shot') {
       let self = m.id === this.me.id
+      if (self || (this.viewMode && this.follow === m.id)) {
+        this.hand?.animator?.play('fire', {
+          loop: false,
+          restart: true,
+          duration: m.weapon === 'smg' ? 0.13 : m.weapon === 'tactical_knife' ? 0.52 : 0.34,
+          fade: 0.025,
+        })
+      }
       if (self) {
         this.recoil = 0.083
         this.flash.intensity = m.quiet ? 0 : 4
@@ -963,10 +1121,12 @@ export class View {
     cam.fov = lerp(cam.fov, focus ? 25 : 76, blend)
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
+    this.follow = view?.id || ''
     const dir = cam.getWorldDirection(V())
     for (let o of this.phys.values()) {
       pose(o.g, o.arr, blend, 2)
       o.arr[10]?.forEach((p, i) => pose(o.limbs[i], p, blend))
+      if (o.person?.userData.classic) skinCorpse(o)
     }
     for (let [key, g] of this.items)
       if (key.startsWith('l')) {
@@ -1000,7 +1160,7 @@ export class View {
         g = a.g
       g.visible = id !== view?.id || inFeed
       g.position.lerp(V().fromArray(q.pos), blend)
-      animate(a, q, t)
+      animate(a, q, t, dt)
       if (!g.visible) continue
       let head = g.position.clone().add(V(0, q.c ? 1.36 : 2.08, 0)),
         d = orig.distanceTo(head),
@@ -1145,7 +1305,8 @@ export class View {
     } else this.r.render(this.scene, cam)
     this.recoil *= Math.exp(-dt * 13)
     if (!inFeed && view?.pos && !focus) {
-      if (view.held !== this.current) {
+      if (view.held !== this.current || !this.hand) {
+        this.hand?.animator?.dispose()
         if (this.hand) this.overlayScene.remove(this.hand)
         this.current = view.held
         this.hand = equip(this.overlayScene, this.current, true)
@@ -1153,12 +1314,27 @@ export class View {
       this.sway += dt * (view.speed > 5 ? 14 : 9)
       let bob = view.speed > 0 ? 0.012 : 0.002,
         anim = me.reload > s.now || me.warp > s.now
-      this.hand.position.set(
-        0.212 + Math.sin(this.sway) * bob,
-        -0.218 + Math.sin(this.sway * 2) * bob + this.recoil * 0.2 - (anim ? 0.105 : 0),
-        -0.445 + this.recoil,
-      )
-      this.hand.rotation.set(0.029 + this.recoil * 1.9, 0.097, anim ? -0.76 : -0.052)
+      if (this.hand.animator) {
+        const a = this.hand.animator
+        if (me.reload > s.now && view.id === this.me.id && a.name !== 'reload' && a.has('reload'))
+          a.play('reload', { loop: false, duration: (me.reload - s.now) / 1000, fade: 0.05 })
+        else if (a.name !== 'idle' && !a.playing && !(me.reload > s.now && a.name === 'reload'))
+          a.play('idle')
+        a.update(dt)
+        this.hand.position.set(
+          0.035 + Math.sin(this.sway) * bob,
+          0.022 + Math.sin(this.sway * 2) * bob,
+          -0.12 + this.recoil * 0.45,
+        )
+        this.hand.rotation.set(this.recoil * 0.32, 0, 0)
+      } else {
+        this.hand.position.set(
+          0.212 + Math.sin(this.sway) * bob,
+          -0.218 + Math.sin(this.sway * 2) * bob + this.recoil * 0.2 - (anim ? 0.105 : 0),
+          -0.445 + this.recoil,
+        )
+        this.hand.rotation.set(0.029 + this.recoil * 1.9, 0.097, anim ? -0.76 : -0.052)
+      }
       this.r.autoClear = false
       this.r.clearDepth()
       this.r.render(this.overlayScene, this.handCam)

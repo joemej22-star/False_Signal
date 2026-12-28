@@ -2,6 +2,40 @@
 
 An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All three maps, the GLBs, the material maps and the interface art ship with the game.
 
+## Deploy on Render (recommended for playing with friends)
+
+The repository includes a native Node Render Blueprint and your supplied GitHub Actions keep-alive workflow. No database, build-time asset API, local tunnel, or separate frontend service is required.
+
+1. Extract the ZIP and upload **the contents of `false-signal`** (including the hidden `.github` directory) into a new or existing GitHub repository. Make sure the repository root contains `package.json`, `server.js`, `render.yaml` and `public/`. Do not upload `node_modules`. Only share these imported assets if you have the necessary rights.
+2. In the [Render Dashboard](https://dashboard.render.com/), select **New → Blueprint**, connect the repository and deploy. The Blueprint creates a Free Node web service called `false-signal`; rename it if that name is unavailable. Alternatively use **New → Web Service**, connect the repository, and use the settings below.
+
+| Render setting | Value |
+| --- | --- |
+| Runtime | Node |
+| Root Directory | Blank (when these files are at the repo root) |
+| Build Command | `npm ci --omit=dev` |
+| Start Command | `npm start` |
+| Health Check Path | `/healthz` |
+| Instance Type | Free, or a paid instance for higher capacity |
+| Environment Variables | `NODE_VERSION=22.16.0`, `NODE_ENV=production`, `HOST=0.0.0.0`, `MAX_ROOMS=4`, `MAX_CONNECTIONS=64` |
+
+3. Wait for the first successful deployment. Open the public HTTPS link Render displays, e.g. `https://false-signal-example.onrender.com`. Test `https://YOUR-SERVICE.onrender.com/healthz`: it should return `{"ok":true,"rooms":0}` when no rooms exist.
+4. Open that HTTPS link in a desktop browser, create a custom room, and share the copied invite link or its five-character code. Friends enter the **same public Render URL** and their room code. Render terminates HTTPS and proxies WebSockets, so do **not** use `--https`, hardcode a port, or run a separate WebSocket service there. Render supplies `PORT`; the server binds to `0.0.0.0` and the browser automatically selects WSS. The server accepts Render's external origin if the proxy rewrites Host.
+5. Grant microphone access when prompted if you want voice chat. Game connectivity and voice are different: the game uses Render's WebSocket endpoint; voice uses WebRTC peer connections. If some friends cannot hear one another across networks, configure an external TURN relay through `ICE_SERVERS` in Render. See **Voice and hosting** below.
+
+### Keep the free service responsive
+
+The supplied file is already installed at `.github/workflows/keep-alive.yml`. It pings the health endpoint every ten minutes, offset from the hour, with retries and a manual fallback.
+
+1. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables → New repository variable**.
+2. Name it `KEEPALIVE_URL` and set the value to the actual deployed URL plus `/healthz`, e.g. `https://YOUR-SERVICE.onrender.com/healthz`. Do not enter localhost.
+3. Open **Actions → Keep Render awake → Run workflow**. If necessary, enable Actions on that repository first. The workflow must exist on the default branch for scheduling.
+4. Verify the run's success. The workflow uses no repository secret or write permissions.
+
+Scheduled GitHub Actions can be delayed or disabled, so this is best-effort rather than a guarantee of uninterrupted hosting. Render may suspend or restart Free services; requests also count toward applicable platform quotas. The free instance is configured conservatively for four rooms and 64 simultaneous WebSocket connections, not as a validated capacity guarantee. All room state is in memory. Keep exactly one instance; changing instances or redeploying interrupts current games. On a restart, players reconnect to the menu and create a fresh room. For reliable long-lived rooms, upgrade the instance and plan for persistence/operational monitoring.
+
+Official references: [Render Web Services](https://render.com/docs/web-services) · [Render Blueprints](https://render.com/docs/infrastructure-as-code) · [Render Free instances](https://render.com/docs/free) · [Render WebSockets](https://render.com/docs/websocket).
+
 ## Start a game
 
 Use a desktop with a keyboard and mouse, WebGL 2 and Node.js 22 or 24 with npm. Extract the whole project. Open a terminal in the directory containing `package.json` and `server.js`.
@@ -107,7 +141,7 @@ Random mutators select Low Gravity, Sudden Death, Fog of War, Pistols & Knives O
 - WebRTC supplies encrypted peer transport. The standard client gates each outgoing track before sending, then applies receiver volume and radio effects. Room members may learn peer network addresses. Channel permissions rely partly on cooperative clients. Use trusted groups.
 - The default ICE configuration includes a public STUN endpoint. Set `ICE_SERVERS` to a JSON array of RTCIceServer objects to use your own STUN or TURN service. For a local test with no external STUN, set it to `[]`. Values reach participants. Use short-lived TURN credentials.
 - For local TLS, run `node server.js --https`. With no other settings this creates a temporary self-signed localhost certificate in memory. Browsers can reject it. For trusted TLS provide paths with `TLS_KEY` and `TLS_CERT`, or terminate TLS at your reverse proxy.
-- `PORT` defaults to 3000 and `HOST` to 0.0.0.0. A proxy should preserve Host and the WebSocket upgrade on `/ws`. If it rewrites Host, set `PUBLIC_ORIGIN` to the exact external browser origin. The health endpoint is `/health`.
+- `PORT` defaults to 3000 and `HOST` to 0.0.0.0. A proxy should preserve Host and the WebSocket upgrade on `/ws`. If it rewrites Host, set `PUBLIC_ORIGIN` to the exact external browser origin. Both `/healthz` and the original `/health` return the health status. `MAX_ROOMS` (default 48) and `MAX_CONNECTIONS` (default 256) limit capacity; the Render Blueprint uses safer starting limits.
 - Optional container build and run commands are `docker build -t false-signal .` and `docker run --rm -p 3000:3000 false-signal`.
 
 ## Source and assets
@@ -119,13 +153,42 @@ Random mutators select Low Gravity, Sudden Death, Fog of War, Pistols & Knives O
 | src/world.js | Rapier capsule movement, triangle colliders, rigid bodies, joints and rays |
 | public/maps.js and public/rules.js | Shared map descriptions, costs, role names and settings |
 | public/view.js and public/models.js | WebGL 2 graphics, interpolation, GLB loading, procedural geometry and effects |
-| public/audio.js | Microphone, per-peer routing, occlusion, synthesized effects and ambience |
+| public/audio.js | Microphone, per-peer routing, occlusion, supplied WAV shots and reloads, synthesized fallback effects and ambience |
+| public/classic-assets.js | Textured and skinned GLB loading, independent animation mixers and fallback handling |
 | public/main.js, index.html and ui.css | Menu, locker, lobby, input and HUD |
-| public/assets | 19 GLBs including the additional fedora, six material sets, two panoramas and interface art |
+| public/assets | Original procedural GLBs and art, six PBR material sets, two panoramas, 26 converted classic GLBs and 37 supplied WAV effects |
+| render.yaml and .github/workflows/keep-alive.yml | Render Blueprint and GitHub Actions health ping |
 | scripts | Asset rebuild tools, Meshy input layers and generation task IDs |
 | test | Physics, rules, voice routing, room and network tests, plus optional browser voice verification |
 
-Meshy generated the transparent menu operative, five role icons, six material source layers and two sky source layers. A separately generated manor illustration complements the menu foreground. Meshy's operative preview and textured task did not expose a downloadable GLB. The included GLBs use the authored multipart fallback. The generator gives characters a feet pivot, cosmetics a head socket and equipment a grip. The loader adjusts replacement assets against reference bounds. Check the forward axis and grip by hand for arbitrary replacements. Named limb groups drive walk and emote poses. This is a stylized joint-based animation system.
+Meshy generated the transparent menu operative, five role icons, six material source layers and two sky source layers. A separately generated manor illustration complements the menu foreground. Meshy's operative preview and textured task did not expose a downloadable GLB. The original included GLBs use the authored multipart fallback, and remain available for fictional equipment, cosmetics and failed imported-asset loads. The generator gives characters a feet pivot, cosmetics a head socket and equipment a grip. The loader adjusts replacement assets against reference bounds. Check the forward axis and grip by hand for arbitrary replacements. Named limb groups drive walk and emote poses. The fallback uses a stylized joint-based animation system.
+
+### Supplied CS 1.6 model and audio integration (v0.10)
+
+The provided GoldSrc studio v10 models were converted locally from the attached archive. No outside models or sound packs are downloaded at runtime. The custom maps, UI, gameplay rules, credits, roles and gadgets remain original.
+
+| False Signal asset | Model(s) from the uploaded archive |
+| --- | --- |
+| Default operative, detective | SAS, GIGN |
+| Pistol | Glock 18 |
+| Silenced pistol | USP |
+| Golden Deagle | Deagle with a gold material tint |
+| Shotgun, SMG, sniper | M3, MP5, AWP |
+| Tactical knife, C4 charge | Knife, C4 |
+| Original head cosmetics and custom gadgets | Existing False Signal models |
+
+Each of the eight converted equipment sets includes a first-person model with original animated hands, a third-person held model and a world pickup model. The soldiers have a native skeleton, walking/running/crouching pose clips, hand sockets, headgear attachment and outfit tint. Corpse limbs follow the original physics bodies with a simplified skinned visual rather than exact native skeletal simulation. Some pose variations are blended/retargeted; not every original animation in the uploaded archive is used. The game keeps its own mechanics and timings rather than recreating the original game. 
+
+37 supplied WAV effects are included and mapped to the corresponding weapons. Gunfire uses local Web Audio spatial panning for remote shots and low-pass wall occlusion; reload effects follow the game's own reload duration. Missing or undecodable samples fall back to synthesized effects. Original ambience and fictional gadget sound effects remain in place.
+
+The conversion is reproducible using the two original archives; Python is **not** needed to run or deploy the prebuilt game:
+
+```sh
+python -m pip install numpy Pillow
+python scripts/import_mdl.py /path/to/models.zip /path/to/audio.zip
+```
+
+This importer is tuned for the supplied studio v10 files, not arbitrary models, external sequence groups, or alternate bodygroups. The source MDLs and input ZIPs are not included in the deployment archive.
 
 The source layers contain transparency. The material builder fills them with procedural surface detail, blends boundaries and derives wrapped normal and roughness maps. Albedos are 1024 square. The two skies are 2048 by 1024. The temple also has a procedural daylight sky. No Meshy login or runtime asset API is required.
 

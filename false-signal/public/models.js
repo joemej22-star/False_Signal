@@ -2,6 +2,7 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { hatFiles, weaponFiles } from './rules.js'
+import { classicCharacter, preloadClassic } from './classic-assets.js'
 const steel = 0x374452,
   edge = 0x647485,
   dark = 0x181d24,
@@ -237,8 +238,9 @@ export const files = Object.fromEntries(
 const cache = new Map()
 export async function preload() {
   const loader = new GLTFLoader()
-  await Promise.all(
-    Object.entries(files).map(async ([id, path]) => {
+  await Promise.all([
+    preloadClassic(),
+    ...Object.entries(files).map(async ([id, path]) => {
       try {
         let loaded = await loader.loadAsync('/assets/' + path)
         let g = loaded.scene,
@@ -263,7 +265,7 @@ export async function preload() {
         cache.set(id, build(id))
       }
     }),
-  )
+  ])
 }
 export function asset(id) {
   if (!cache.has(id)) cache.set(id, build(id))
@@ -276,8 +278,35 @@ export function asset(id) {
   })
   return g
 }
-export function outfit(color, hatId, det = false) {
-  const g = asset(det ? 'detective' : 'operative_default')
+export function outfit(color, hatId, det = false, legacy = true) {
+  const imported = legacy && classicCharacter(det)
+  const g = imported || asset(det ? 'detective' : 'operative_default')
+  if (imported) {
+    g.traverse((n) => {
+      if (!n.isMesh) return
+      n.material = n.material.clone()
+      n.material.color.lerp(new T.Color(color || '#557580'), 0.27)
+      if (det) n.material.color.lerp(new T.Color('#415c92'), 0.16)
+      n.userData.classicTint = true
+    })
+    if (hatId) {
+      const hat = asset(hatFiles[hatId])
+      const head = g.getObjectByName('HeadSocket')
+      if (head) {
+        // Preserve an upright cosmetic transform, then bind it to the animated head.
+        g.updateMatrixWorld(true)
+        const center = head.getWorldPosition(new T.Vector3())
+        hat.position.copy(center).add(new T.Vector3(0, hatId >= 4 ? 0 : 0.1, 0))
+        g.add(hat)
+        g.updateMatrixWorld(true)
+        head.attach(hat)
+      } else {
+        hat.position.y = 1.69
+        g.add(hat)
+      }
+    }
+    return g
+  }
   g.traverse((n) => {
     if (n.isMesh && /^(jacket|sleeve|hem)/.test(n.name)) {
       n.material = n.material.clone()

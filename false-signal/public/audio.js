@@ -1,4 +1,33 @@
 import { traitor } from './rules.js'
+
+export const classicShots = {
+  pistol: ['glock18-1', 'glock18-2'],
+  silenced_pistol: ['usp1', 'usp2'],
+  golden_deagle: ['deagle-1', 'deagle-2'],
+  shotgun: ['m3-1'],
+  smg: ['mp5-1', 'mp5-2'],
+  sniper: ['awp1'],
+  tactical_knife: ['knife_slash1', 'knife_slash2', 'knife_stab'],
+  blast: ['sg_explode'],
+}
+export const classicReloads = {
+  pistol: ['clipout1', 'clipin1'],
+  silenced_pistol: ['usp_clipout', 'usp_clipin', 'usp_sliderelease'],
+  golden_deagle: ['de_clipout', 'de_clipin', 'de_deploy'],
+  shotgun: ['m3_insertshell', 'm3_pump'],
+  smg: ['mp5_clipout', 'mp5_clipin', 'mp5_slideback'],
+  sniper: ['awp_clipout', 'awp_clipin', 'boltdown'],
+}
+const extra = [
+  'generic_reload',
+  'knife_deploy1',
+  'knife_hit1',
+  'dryfire_pistol',
+  'dryfire_rifle',
+  'ric_conc-1',
+  'ric_metal-1',
+]
+
 // One outbound audio bus per peer. Silence is applied before the track enters WebRTC.
 export class Comms {
   constructor(send, note) {
@@ -25,6 +54,8 @@ export class Comms {
       this.data = new Float32Array(512)
       this.mic.connect(this.an)
       this.timer = setInterval(() => this.route(), 45)
+      this.samples = new Map()
+      this.loadSamples()
     }
     this.ctx.resume().catch(() => {})
   }
@@ -178,8 +209,77 @@ export class Comms {
     this.tone(1370, 0.075, 0.05, 1040)
     this.tone(930, 0.12, 0.035, 1210, 0.065)
   }
-  cue(kind, dist = 0) {
+  async loadSamples() {
+    const names = new Set([
+      ...Object.values(classicShots).flat(),
+      ...Object.values(classicReloads).flat(),
+      ...extra,
+    ])
+    // Limit concurrent downloads on a cold Render instance.
+    const queue = [...names]
+    const worker = async () => {
+      while (queue.length) {
+        const name = queue.shift()
+        try {
+          const response = await fetch('/assets/audio/cs16/' + name + '.wav')
+          if (!response.ok) continue
+          const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer())
+          this.samples.set(name, buffer)
+        } catch {
+          /* retain synthesized sound if decoding or delivery fails */
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker))
+  }
+  sample(name, volume = 0.65, delay = 0, spatial = null) {
+    const c = this.ctx,
+      buffer = this.samples?.get(name)
+    if (!c || !buffer || !this.enabled) return false
+    const src = c.createBufferSource(),
+      g = c.createGain()
+    src.buffer = buffer
+    g.gain.value = volume
+    if (spatial) {
+      const pan = c.createPanner()
+      pan.panningModel = 'HRTF'
+      pan.distanceModel = 'inverse'
+      pan.refDistance = 3
+      pan.rolloffFactor = 1.1
+      pan.positionX.value = spatial.x
+      pan.positionY.value = spatial.y
+      pan.positionZ.value = spatial.z
+      src.connect(pan)
+      if (spatial.blocked) {
+        const low = c.createBiquadFilter()
+        low.type = 'lowpass'
+        low.frequency.value = 1250
+        pan.connect(low).connect(g)
+      } else pan.connect(g)
+    } else src.connect(g)
+    g.connect(this.master)
+    src.start(c.currentTime + delay)
+    return true
+  }
+  reload(kind, duration = 1.8) {
+    const names = classicReloads[kind] || ['generic_reload']
+    if (names[0] && this.samples?.has(names[0])) {
+      names.forEach((name, i) =>
+        this.sample(name, 0.43, i === 0 ? 0 : duration * (i === 1 ? 0.55 : 0.84)),
+      )
+    } else {
+      this.noise(0.15, 0.15, 4800)
+      this.tone(400, 0.13, 0.045, 160, 0.16)
+    }
+  }
+  cue(kind, dist = 0, spatial = null) {
     const v = 1 / (1 + 0.13 * dist)
+    const sounds = classicShots[kind]
+    if (sounds) {
+      const name = sounds[Math.floor(Math.random() * sounds.length)]
+      const gain = kind === 'silenced_pistol' ? 0.37 : kind === 'tactical_knife' ? 0.52 : 0.73
+      if (this.sample(name, gain * (spatial ? 1 : v), 0, spatial)) return
+    }
     if (kind === 'test' || kind === 'radio') this.chirp()
     else if (kind === 'glass') this.noise(0.55, 0.38 * v, 12000)
     else if (kind === 'blast') {
