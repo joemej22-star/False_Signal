@@ -6,8 +6,9 @@ import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { box, round, tube, ball, asset, outfit, prop, preload } from './models.js'
-import { label, traitor, roles, weaponFiles, clamp, direction, mutations } from './rules.js'
+import { label, traitor, roles, weaponFiles, clamp, direction, mutations, mapTheme } from './rules.js'
 import { layout } from './maps.js'
+import { importedScenery } from './imported-world.js'
 import {
   LocalMotion,
   PoseTrack,
@@ -782,7 +783,7 @@ export class View {
     this.viewMode = 0
     this.cameraFeed = -1
   }
-  begin(s, quality, options = {}) {
+  begin(s, quality, options = {}, imported = null) {
     this.disposeWorld()
     this.options = options
     this.motion.reset()
@@ -793,8 +794,18 @@ export class View {
     this.tags.length = 0
     this.hud.ids.replaceChildren()
     this.scene = new T.Scene()
-    this.map = layout(s.settings.map)
-    this.terrain = scenery(this.scene, this.map)
+    this.map = imported || layout(s.settings.map)
+    this.terrain = imported
+      ? importedScenery(this.scene, this.map, palette, geom, sign, tile)
+      : scenery(this.scene, this.map)
+    this.theme = mapTheme(s.settings.map)
+    this.cam.far = imported
+      ? Math.max(160, Math.hypot(...this.map.bounds[1].map((v, i) => v - this.map.bounds[0][i])) * 1.1)
+      : 160
+    this.cam.updateProjectionMatrix()
+    this.motion.clip = imported
+      ? (start, target, open, crouch) => this.clipImported(start, target, open, crouch)
+      : null
     this.actors = new Map()
     this.phys = new Map()
     this.items = new Map()
@@ -823,8 +834,8 @@ export class View {
     this.gap = -1
     this.cameraFeed = -1
     this.scene.fog = new T.FogExp2(
-      [0x546679, 0xb9d7e5, 0xebb574][s.settings.map],
-      s.mod === mutations[2] ? 0.079 : [0.024, 0.027, 0.017][s.settings.map],
+      [0x546679, 0xb9d7e5, 0xebb574][this.theme],
+      s.mod === mutations[2] ? 0.079 : this.map.imported ? 0.006 : [0.024, 0.027, 0.017][this.theme],
     )
     this.lamp = new T.SpotLight(0xf7fcff, 66, 28, 0.41, 0.55, 1.55)
     this.lamp.castShadow = true
@@ -888,6 +899,7 @@ export class View {
       }
       if (o.shadow) o.shadow.dispose()
     })
+    for (const tex of this.terrain.textures?.values() || []) tex.dispose()
     this.terrain.sky.dispose()
     this.scene = this.effects = this.terrain = this.s = null
     this.actors.clear()
@@ -1128,10 +1140,28 @@ export class View {
     if (length <= 0) return false
     ray.origin.copy(from)
     ray.direction.subVectors(to, from).normalize()
+    if (this.terrain.cast?.(from, ray.direction, length, this.s.panels) != null) return true
     for (const [b, k] of this.terrain.blocks)
       if (!this.s.panels[k] && ray.intersectBox(b, hit) && hit.distanceToSquared(from) < length * length)
         return true
     return false
+  }
+  clipImported(start, target, open, crouch) {
+    const dx = target.x - start[0],
+      dz = target.z - start[2],
+      length = Math.hypot(dx, dz)
+    if (length < 0.001) return
+    const dir = V(dx / length, 0, dz / length)
+    let best = length
+    // Sweep several rays at torso/head height; the server retains full capsule physics.
+    for (const h of [0.45, crouch ? 0.95 : 1.4])
+      for (const side of [-0.24, 0, 0.24]) {
+        const from = V(start[0] + dir.z * side, start[1] + h, start[2] - dir.x * side)
+        const hit = this.terrain.cast(from, dir, length + 0.31, open)
+        if (hit != null) best = Math.min(best, Math.max(0, hit - 0.31))
+      }
+    target.x = start[0] + dir.x * best
+    target.z = start[2] + dir.z * best
   }
   kickGun(id, quiet) {
     const amount = kicks[id] || 0.55
@@ -1183,6 +1213,10 @@ export class View {
               end.z <= b.max.z
             )
               floor = Math.max(floor, b.max.y)
+          if (this.terrain.cast) {
+            const hit = this.terrain.cast(end, V(0, -1, 0), 30, this.s.panels)
+            if (hit != null) floor = end.y - hit
+          }
           this.effects.pool(end, floor)
         }
       }
@@ -1244,14 +1278,20 @@ export class View {
     }
     if (inFeed) {
       let i = this.cameraFeed % 3
-      orig.set(
-        ...[
-          [0, 5, 20],
-          [20, 5, -18],
-          [-17, -0.68, -6],
-        ][i],
-      )
-      cam.lookAt(0, i === 2 ? -3 : 1, 0)
+      if (this.map.imported) {
+        const feed = this.map.cameras[i % this.map.cameras.length]
+        orig.fromArray(feed[0])
+        cam.lookAt(...feed[1])
+      } else {
+        orig.set(
+          ...[
+            [0, 5, 20],
+            [20, 5, -18],
+            [-17, -0.68, -6],
+          ][i],
+        )
+        cam.lookAt(0, i === 2 ? -3 : 1, 0)
+      }
     } else if (view?.pos && !me.possess) {
       const pose = dead ? this.actors.get(view.id).track.read(renderTime) : motor
       const yaw = dead ? pose.yaw : this.yaw,
@@ -1270,7 +1310,8 @@ export class View {
         this.free.addScaledVector(V(dir.x, dir.y, dir.z), keys.f * dt * 8)
         this.free.addScaledVector(V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), keys.s * dt * 8)
         this.free.y += (+!!keys.jump - +!!keys.crouch) * dt * 7
-        this.free.clamp(V(-26, -3.7, -24), V(26, 21, 24))
+        if (this.map.imported) this.free.clamp(V(...this.map.bounds[0]), V(...this.map.bounds[1]))
+        else this.free.clamp(V(-26, -3.7, -24), V(26, 21, 24))
       }
       orig.copy(this.free)
       cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
@@ -1463,6 +1504,12 @@ export class View {
         )
       }
       if (nearest && control) prompt = control
+      if (this.map.imported && (traitor(me.role) || s.trap)) {
+        const g = this.map.gas,
+          pt = V(g.x, g.y + 0.35, g.z)
+        if (orig.distanceTo(pt) < 22 && !this.occluded(orig, pt))
+          tag(pt, s.trap ? 'GAS ACTIVE' : 'GAS ZONE', '#f89b52')
+      }
       if (me.holding) prompt = 'R  Rotate    ·    LMB  Throw    ·    RMB  Drop'
       for (let loc of me.pulses)
         tag(
@@ -1500,19 +1547,25 @@ export class View {
       a.sun.shadow.needsUpdate = true
       this.lastSun = now
     }
-    let gas =
-      s.settings.map === 1 &&
-      s.trap &&
-      Math.abs(orig.x) < 5.5 &&
-      Math.abs(orig.z) < 5.5 &&
-      orig.y < 4 &&
-      orig.y > 0
-    this.scene.fog.color.set(gas ? 0x6fab55 : [0x546679, 0xb9d7e5, 0xebb574][s.settings.map])
+    let gas = this.map.imported
+      ? !!s.trap &&
+        Math.hypot(orig.x - this.map.gas.x, orig.z - this.map.gas.z) < this.map.gas.radius &&
+        Math.abs(orig.y - this.map.gas.y) < 3.8
+      : !this.map.imported &&
+        s.settings.map === 1 &&
+        s.trap &&
+        Math.abs(orig.x) < 5.5 &&
+        Math.abs(orig.z) < 5.5 &&
+        orig.y < 4 &&
+        orig.y > 0
+    this.scene.fog.color.set(gas ? 0x6fab55 : [0x546679, 0xb9d7e5, 0xebb574][this.theme])
     this.scene.fog.density = gas
       ? 0.27
       : s.mod === mutations[2]
         ? 0.079
-        : [0.024, 0.027, 0.017][s.settings.map]
+        : this.map.imported
+          ? 0.006
+          : [0.024, 0.027, 0.017][this.theme]
     this.r.autoClear = true
     if (this.quality === 'Ultra') {
       try {

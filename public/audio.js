@@ -1,4 +1,4 @@
-import { traitor } from './rules.js'
+import { traitor, mapTheme } from './rules.js'
 
 export const classicShots = {
   pistol: ['glock18-1', 'glock18-2'],
@@ -125,6 +125,7 @@ export class Comms {
     this.keys = {}
   }
   ambience(map) {
+    map = mapTheme(map)
     this.stopAmbience()
     const c = this.ctx
     if (!c) return
@@ -170,8 +171,8 @@ export class Comms {
       const d = Math.hypot(cam.x - q.pos[0], cam.y - q.pos[1] - 1.3, cam.z - q.pos[2])
       if (d > 12) continue
       let v = (q.id === s.me.id ? 0.055 : 0.12) / (1 + d * 0.35)
-      this.noise(0.12, v, [1250, 2150, 830][s.settings.map])
-      this.tone(s.settings.map === 1 ? 165 : 94, 0.12, v * 0.62, 37)
+      this.noise(0.12, v, [1250, 2150, 830][mapTheme(s.settings.map)])
+      this.tone(mapTheme(s.settings.map) === 1 ? 165 : 94, 0.12, v * 0.62, 37)
       this.steps.set(q.id, s.now + (q.speed > 5 ? 276 : 411))
     }
   }

@@ -1,5 +1,6 @@
 import R from '@dimforge/rapier3d-compat'
 import { layout } from '../public/maps.js'
+import { importedLayout } from './imported-map.js'
 import { sizes, move, direction, up, distance, clamp } from '../public/rules.js'
 import { steering } from '../public/handling.js'
 await R.init()
@@ -39,7 +40,7 @@ function mesh(boxes) {
 }
 export class Arena {
   constructor(index, low = false) {
-    this.map = layout(index)
+    this.map = index < 3 ? layout(index) : importedLayout(index)
     this.w = new R.World(point(0, low ? -8 : -21, 0))
     this.w.timestep = 0.05
     this.entities = new Map()
@@ -48,7 +49,21 @@ export class Arena {
     this.props = new Map()
     this.next = 0
     const staticBoxes = this.map.boxes.filter((b) => !b.k)
-    this.w.createCollider(mesh(staticBoxes))
+    if (staticBoxes.length) this.w.createCollider(mesh(staticBoxes))
+    if (this.map.imported) {
+      const trimesh = (q) =>
+        R.ColliderDesc.trimesh(
+          new Float32Array(q.p),
+          new Uint32Array(q.i),
+          R.TriMeshFlags.FIX_INTERNAL_EDGES,
+        )
+      this.w.createCollider(trimesh(this.map.collision))
+      for (const p of this.map.panels) {
+        const c = this.w.createCollider(trimesh(p))
+        this.panels.set(p.k, c)
+        this.entities.set(c.handle, { kind: 'wall', key: p.k })
+      }
+    }
     for (let b of this.map.boxes.filter((b) => b.k)) {
       const c = this.w.createCollider(
         R.ColliderDesc.cuboid(b.w / 2, b.h / 2, b.d / 2).setTranslation(b.x, b.y, b.z),
@@ -64,6 +79,42 @@ export class Arena {
     for (let [x, y, z, k] of this.map.props) this.prop(point(x, y, z), k)
     this.gravity = low ? -8 : -21
     this.w.step()
+  }
+  route(p, goal) {
+    const nav = this.map.nav
+    if (!nav?.length || this.sight(eye(p), up(goal, 1), true)) return null
+    const nearby = (target, excludeCrouch = false) =>
+      nav
+        .map(([xyz, , crouch], i) => ({ i, d: distance(point(...xyz), target), crouch }))
+        .filter((n) => n.d < 30 && (!excludeCrouch || !n.crouch))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 12)
+    const start = nearby(p).find((n) => this.sight(eye(p), up(point(...nav[n.i][0]), 0.75), true))
+    const end = nearby(goal)[0]
+    if (!start || !end || start.i === end.i) return null
+    const seen = new Map([[start.i, -1]]),
+      queue = [start.i]
+    let best = start.i,
+      bestDist = distance(point(...nav[best][0]), goal)
+    for (let k = 0; k < queue.length && k < 220; k++) {
+      const at = queue[k],
+        node = nav[at],
+        d = distance(point(...node[0]), goal)
+      if (d < bestDist) {
+        best = at
+        bestDist = d
+      }
+      if (at === end.i) break
+      for (const link of node[1])
+        if (!seen.has(link)) {
+          seen.set(link, at)
+          queue.push(link)
+        }
+    }
+    if (best === start.i) return null
+    const path = []
+    for (let at = best; at !== -1; at = seen.get(at)) path.push(at)
+    return path.reverse().map((i) => ({ ...point(...nav[i][0]), crouch: nav[i][2] }))
   }
   toggle(key, open = !this.open[key]) {
     let c = this.panels.get(key)
@@ -126,7 +177,7 @@ export class Arena {
         .setMass(info ? 25 : 8),
       rb,
     )
-    let ob = { kind, id, rb, c, info, limbs: [], owner: '', curse: 0, ghost: '' }
+    let ob = { kind, id, rb, c, info, home: { ...pos }, limbs: [], owner: '', curse: 0, ghost: '' }
     this.props.set(id, ob)
     this.entities.set(c.handle, ob)
     if (info) {
@@ -240,7 +291,21 @@ export class Arena {
       if (!p.ground && p.grace > 0) p.grace--
       if (p.jumpBuffer > 0) p.jumpBuffer--
     }
-    p.vy = Math.max(-34, p.vy + this.gravity * 0.05)
+    const ladder = this.map.ladders?.find(
+      ([lo, hi]) =>
+        p.x >= lo[0] - 0.47 &&
+        p.x <= hi[0] + 0.47 &&
+        p.z >= lo[2] - 0.47 &&
+        p.z <= hi[2] + 0.47 &&
+        p.y + 0.6 >= lo[1] &&
+        p.y < hi[1] + 0.1,
+    )
+    if (ladder && !i.jump) {
+      p.vy = i.f ? (p.pitch < -0.28 ? -1 : 1) * Math.sign(i.f) * 3.1 : 0
+      p.jumpBuffer = p.grace = 0
+      p.vx *= 0.75
+      p.vz *= 0.75
+    } else p.vy = Math.max(-34, p.vy + this.gravity * 0.05)
     let wish = move(point(p.vx, p.vy, p.vz), p.boost)
     p.boost = scl(p.boost, 0.87)
     this.driver.computeColliderMovement(
@@ -254,6 +319,13 @@ export class Arena {
       next = move(p.rb.translation(), delta)
     p.rb.setNextKinematicTranslation(next)
     p.ground = this.driver.computedGrounded() && p.vy <= 0
+    // Some BSP floors consist of coplanar triangles whose internal-edge contacts
+    // stop the capsule without marking it grounded. Verify close floor support.
+    if (this.map.imported && !p.ground && p.vy <= 0 && delta.y > -0.04) {
+      const foot = up(next, p.crouch ? -0.6 : -0.88)
+      const hit = this.ray(up(foot, 0.24), point(0, -1, 0), 0.34, p)
+      p.ground = !!hit && hit.normal.y > 0.64
+    }
     p.moving = Math.round(Math.hypot(delta.x, delta.z) * 200) / 10
     if (p.moving < 0.1) p.moving = 0
     // Lose drive into solid surfaces, preserving the component along the wall.
@@ -320,7 +392,37 @@ export class Arena {
         o.rb.setLinvel(point(Math.random() * 16 - 8, 7, Math.random() * 16 - 8), true)
         o.curse = now + 2400
       }
-      if (!o.rb.isSleeping() && o.rb.translation().y < -8) o.rb.setTranslation(point(0, 2, 9), true)
+      if (
+        !o.rb.isSleeping() &&
+        o.rb.translation().y < (this.map.imported ? this.map.bounds[0][1] - 5 : -8)
+      ) {
+        let at = point(0, 2, 9)
+        if (this.map.imported) {
+          // Recover out-of-bounds props at a known floor away from player starts.
+          const neighbors = [...this.entities.values()]
+            .filter((e) => e.kind === 'player')
+            .map((e) => e.p)
+          const pads = this.map.props.map(([x, y, z]) => point(x, y, z))
+          const candidates = o.info ? pads : [o.home, ...pads]
+          at =
+            candidates.find(
+              (p) =>
+                neighbors.every((q) => distance(p, q) > 2.5) &&
+                this.ray(
+                  up(p, 0.4),
+                  point(0, -1, 0),
+                  2,
+                  null,
+                  (c) => !this.entities.get(c.handle) || this.entities.get(c.handle).kind === 'wall',
+                )?.normal.y > 0.65,
+            ) || pads[0]
+          if (!at) at = o.home
+        }
+        o.rb.setTranslation(at, true)
+        o.rb.setLinvel(point(0, 0, 0), true)
+        o.rb.setAngvel(point(0, 0, 0), true)
+        o.rb.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
+      }
     }
     this.w.step()
   }

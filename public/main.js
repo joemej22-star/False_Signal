@@ -1,3 +1,4 @@
+import { loadImported } from './imported-world.js'
 import { decodeFrame } from './frames.js'
 import { scope, zoomable, isCursorWarp } from './handling.js'
 import { icon } from './icons.js'
@@ -157,6 +158,7 @@ let ws,
   toastTimer,
   previewToken = 0,
   roomMode = '',
+  loadingMap = null,
   roomKey = '',
   waiting = false,
   inGame = false,
@@ -383,15 +385,16 @@ function manual(tab) {
                   '<div class="role"><div><h3>' +
                   m +
                   '</h3><p>' +
-                  [
+                  ([
                     'Search the library and the watchtower east of the courtyard. Take either side staircase down to find the tester. The foyer floor can open.',
                     'Look for the blue core in the middle of the compound. Keep an eye on the blast doors. Take the upper catwalks to bypass the gas.',
                     'Cross the wooden bridge for a rune test on the north altar. Both stone galleries lead to higher ground. The crypt is accessible from either flank.',
-                  ][i] +
+                  ][i] ??
+                    'Imported layout with a tester, secured Traitor room, gas trap, scattered equipment and movable props.') +
                   '</p></div></div>',
               )
               .join('') +
-            '<p>Traitors can open the concealed panel at the north end of each map. Activate a trap from the room or the nearby switch. Crouch through the vents below.</p>'
+            '<p>Traitors can open secured panels and operate traps. The original three maps feature concealed passages and vents. Imported maps include a secured operations room with CCTV and a localized gas trap.</p>'
           : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Survive the timer or eliminate the other team. Check bodies with E, compare witnesses, and question suspicious callouts over voice. The tester reports the person using it. A sabotaged tester can lie.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Special roles enter the pool with five or more participants. Friendly kills reduce karma. Enable damage scaling to penalize repeat offenders.</p></div>'
   $('#sub').innerHTML =
     '<div class="panel col"><div class="spread"><h2>Field manual</h2>' +
@@ -588,6 +591,7 @@ function lobby() {
   }
   $('#count').textContent = 'Players   ' + s.roster.length + ' / ' + m.max
   const solo = host && s.roster.filter((p) => !p.bot).length === 1 && m.bots
+  if (m.map >= 3) loadImported(m.map).catch(() => {})
   const key = JSON.stringify(m) + solo
   if (
     key === controlsHash ||
@@ -636,7 +640,7 @@ function lobby() {
       : '')
   if (!host) for (let n of $$('#settingsList input,#settingsList select')) n.disabled = true
 }
-function startPlay(s) {
+function startPlay(s, imported = null) {
   roomMode = 'playing'
   hidden('#backdrop', true)
   predictedShots.clear()
@@ -656,7 +660,7 @@ function startPlay(s) {
   $('#reveal').innerHTML = ''
   try {
     view ??= new View(canvas, profile.quality)
-    view.begin(s, profile.quality, profile)
+    view.begin(s, profile.quality, profile, imported)
     audio.ambience(s.settings.map)
     inGame = true
   } catch (e) {
@@ -674,6 +678,7 @@ function startPlay(s) {
 }
 function stopPlay() {
   inGame = false
+  loadingMap = null
   roomMode = ''
   renderFailed = false
   release()
@@ -692,10 +697,51 @@ function update(s) {
   state = s
   if (!last) hidden('#menu', true)
   if (s.phase === 'lobby') {
-    if (inGame || renderFailed) stopPlay()
+    if (inGame || renderFailed || loadingMap) stopPlay()
     hidden('#lobby', false)
     lobby()
   } else {
+    if (!inGame && !renderFailed && s.settings.map >= 3) {
+      if (!loadingMap) {
+        const token = (loadingMap = { code: s.code, round: s.round, map: s.settings.map })
+        note('Loading ' + maps[token.map] + '…')
+        loadImported(token.map)
+          .then((imported) => {
+            if (
+              loadingMap !== token ||
+              state?.code !== token.code ||
+              state.round !== token.round ||
+              state.phase === 'lobby'
+            )
+              return
+            loadingMap = null
+            startPlay(state, imported)
+            if (!inGame) return
+            if (state.phase === 'post') {
+              view.draw(keys(), false)
+              post()
+            } else {
+              hud(state)
+              if (state.me.role && state.me.alive) reveal(state.me.role)
+            }
+          })
+          .catch((e) => {
+            if (loadingMap !== token) return
+            loadingMap = null
+            renderFailed = true
+            modal(
+              'failed',
+              'Map unavailable',
+              '<p>The level could not be downloaded. Please reconnect to the room.</p>' +
+                action('leave', 'Leave room', 'primary'),
+              false,
+              true,
+            )
+            console.error(e)
+          })
+      }
+      return
+    }
     if (!inGame && !renderFailed) startPlay(s)
     else if (inGame) view.sync(s)
     if (!inGame) return
@@ -1052,8 +1098,32 @@ function replay(index) {
     e = state.result.events[index]
   ctx.clearRect(0, 0, 460, 326)
   ctx.save()
-  ctx.translate(230, 163)
-  ctx.scale(7, 7)
+  const m = view.map
+  if (m.imported) {
+    const [lo, hi] = m.bounds,
+      scale = Math.min(438 / (hi[0] - lo[0]), 304 / (hi[2] - lo[2]))
+    ctx.translate(230, 163)
+    ctx.scale(scale, scale)
+    ctx.translate(-(hi[0] + lo[0]) / 2, -(hi[2] + lo[2]) / 2)
+    ctx.fillStyle = '#263747'
+    const { p, i } = m.collision
+    ctx.beginPath()
+    for (let j = 0; j < i.length; j += 3) {
+      const a = i[j] * 3,
+        b = i[j + 1] * 3,
+        c = i[j + 2] * 3
+      const area = (p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[b + 2] - p[a + 2]) * (p[c] - p[a])
+      if (area > -0.1) continue
+      ctx.moveTo(p[a], p[a + 2])
+      ctx.lineTo(p[b], p[b + 2])
+      ctx.lineTo(p[c], p[c + 2])
+      ctx.closePath()
+    }
+    ctx.fill()
+  } else {
+    ctx.translate(230, 163)
+    ctx.scale(7, 7)
+  }
   ctx.fillStyle = '#364757'
   for (let b of view.map.boxes)
     if (b.y > 0.2 && b.y < 3) ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d)
@@ -1170,8 +1240,26 @@ async function handle(a) {
     }
   }
   if (key === 'start') {
+    const code = state?.code,
+      map = state?.settings.map
+    if (map >= 3) {
+      const button = $('[data-action=start]')
+      if (button) button.disabled = true
+      note('Loading ' + maps[map] + '…')
+      try {
+        await loadImported(map)
+      } catch {
+        note('Map download failed. Try again.')
+        if (button) button.disabled = false
+        return
+      }
+      if (state?.code !== code || state?.phase !== 'lobby' || state?.settings.map !== map) {
+        if (button) button.disabled = false
+        return
+      }
+    }
     send({ type: 'start' })
-    note('Preparing ' + maps[state.settings.map] + '…')
+    note('Preparing ' + maps[map] + '…')
   }
   if (key === 'toLobby')
     modal(

@@ -244,13 +244,17 @@ export class Room {
       .filter(() => this.mod !== mutations[3])
       .map(([x, y, z, item], id) => ({ x, y, z, item, id }))
     this.all.forEach((p, i) => {
-      const [x, y, z] = this.arena.map.spawns[[0, 5, 11, 3, 14, 8, 9, 6, 13, 2, 16, 7, 10, 4, 15, 1][i]]
+      const map = this.arena.map
+      const spawnIndex = map.imported
+        ? Math.floor((i * map.spawns.length) / this.all.length)
+        : [0, 5, 11, 3, 14, 8, 9, 6, 13, 2, 16, 7, 10, 4, 15, 1][i]
+      const [x, y, z] = map.spawns[spawnIndex]
       Object.assign(p, {
         role: '',
         alive: true,
         confirmed: false,
         voice: '',
-        yaw: Math.atan2(x, z),
+        yaw: map.imported ? map.spawnYaw[spawnIndex] : Math.atan2(x, z),
         pitch: y > 3 ? -0.28 : 0,
         input: {},
         hp: this.mod === mutations[1] ? 1 : 100,
@@ -274,6 +278,7 @@ export class Room {
         threats: new Map(),
         target: null,
         goal: null,
+        route: null,
         rethink: 0,
         stuck: 0,
         exitUntil: 0,
@@ -577,11 +582,17 @@ export class Room {
         this.trapEnd = this.now + 8500
         this.trapReady = this.now + 37000
         this.trapper = p
-        if (this.settings.map === 1) {
+        if (a.map.imported) {
+          /* localized gas zone */
+        } else if (this.settings.map === 1) {
           a.toggle('blast-5.5', false)
           a.toggle('blast5.5', false)
         } else a.toggle('pit', true)
-        this.broadcast({ type: 'fx', effect: 'alarm', pos: [0, 1, 0] })
+        this.broadcast({
+          type: 'fx',
+          effect: 'alarm',
+          pos: a.map.imported ? vec(up(a.map.gas, 1)) : [0, 1, 0],
+        })
         return
       }
       if (type === 'test') {
@@ -799,12 +810,18 @@ export class Room {
             distance(p, b.rb.translation()) < 10 &&
             a.sight(eye(p), b.rb.translation(), true),
         )
-        let candidates = a.map.patrol
+        const nearby = a.map.imported
+          ? a.map.patrol
+              .filter((o) => Math.abs(o[1] - p.y) < 3 && Math.hypot(o[0] - p.x, o[2] - p.z) < 20)
+              .sort((a, b) => Math.hypot(a[0] - p.x, a[2] - p.z) - Math.hypot(b[0] - p.x, b[2] - p.z))
+              .slice(0, 24)
+          : a.map.patrol
+        let candidates = nearby
           .map(([x, y, z]) => point(x, y, z))
           .filter(
             (o) => Math.abs(o.y - p.y) < 2.5 && distance(o, p) > 3 && a.sight(eye(p), up(o, 1), true),
           )
-        if (p.y < -2.3 && (!found || this.seq % 2 === 0)) {
+        if (!a.map.imported && p.y < -2.3 && (!found || this.seq % 2 === 0)) {
           let sx = p.x < 0 ? -18 : 18
           if (Math.abs(p.x) < 11) p.goal = point(sx * 0.83, -4, -5.9)
           else if (Math.abs(p.x - sx) < 1.52 && p.z <= -3.74) {
@@ -819,8 +836,14 @@ export class Room {
             nearest(
               this.living.filter((q) => !apparent(q.role) && q !== p),
               p,
-            ) || point(0, 0, 10)
-        else p.goal = candidates.length ? pick(candidates) : point(0, p.y, 10)
+            ) || (a.map.imported ? point(...pick(a.map.patrol)) : point(0, 0, 10))
+        else
+          p.goal = candidates.length
+            ? pick(candidates)
+            : a.map.imported
+              ? point(...pick(a.map.patrol))
+              : point(0, p.y, 10)
+        p.route = a.map.imported ? a.route(p, p.goal) : null
         p.rethink = now + 3000 + randomInt(3400)
       }
       const l = nearest(this.loot, p)
@@ -869,7 +892,11 @@ export class Room {
     }
     let target = p.target?.alive ? p.target : null
     const fight = target && now > p.cover && !(p.exitUntil > now),
-      at = fight ? up(target, target.crouch ? 0.76 : 1.1) : up(p.goal, 1.25)
+      waypoint = p.route?.length ? p.route[0] : null
+    if (waypoint && distance(waypoint, p) < 1.1) {
+      p.route.shift()
+    }
+    const at = fight ? up(target, target.crouch ? 0.76 : 1.1) : up(p.route?.[0] || p.goal, 1.25)
     let look = aiming(eye(p), at)
     p.yaw = look.yaw
     p.pitch = clamp(look.pitch, -1.32, 1.32)
@@ -877,7 +904,7 @@ export class Room {
       f: fight ? (distance(p, target) > 13 ? 1 : 0) : 1,
       s: fight ? Math.sin(now / 610 + Number(p.id.slice(1))) : p.stuck > now ? p.side : 0,
       jump: p.stuck > now && p.ground,
-      crouch: p.y < -2 && p.stuck > now,
+      crouch: !!(!fight && p.route?.[0]?.crouch) || (p.y < -2 && p.stuck > now),
     }
     if (fight && now >= p.aimTime && p.role !== 'Jester') {
       if (p.slot < 2) p.slot = 2
@@ -992,7 +1019,9 @@ export class Room {
     let a = this.arena
     if (this.trapEnd && this.trapEnd <= now) {
       this.trapEnd = 0
-      if (this.settings.map === 1) {
+      if (a.map.imported) {
+        /* gas expires automatically */
+      } else if (this.settings.map === 1) {
         a.toggle('blast-5.5', true)
         a.toggle('blast5.5', true)
       } else a.toggle('pit', false)
@@ -1037,13 +1066,21 @@ export class Room {
         this.damage(p, this.trapper, 1, 'Reactor gas')
       if (
         this.trapEnd &&
+        !a.map.imported &&
         this.settings.map !== 1 &&
         p.y < -2.5 &&
         Math.abs(p.x) < 2.5 &&
         Math.abs(p.z) < (this.settings.map ? 4 : 2.5)
       )
         this.damage(p, this.trapper, 150, 'Pit trap')
-      if (p.y < -10) this.damage(p, null, 500, 'Fall')
+      if (
+        a.map.imported &&
+        this.trapEnd &&
+        Math.hypot(p.x - a.map.gas.x, p.z - a.map.gas.z) < a.map.gas.radius &&
+        Math.abs(p.y - a.map.gas.y) < 2.5
+      )
+        this.damage(p, this.trapper, 1, 'Gas trap')
+      if (p.y < (a.map.imported ? a.map.bounds[0][1] - 6 : -10)) this.damage(p, null, 500, 'Fall')
       if (p.boom && now >= p.boom) {
         p.boom = 0
         this.explode(p, p, 14, 'Jihad bomb')

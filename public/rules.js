@@ -1,8 +1,16 @@
-export const maps = ['Blackwood Manor', 'Outpost Frostbite', 'Sunken Temple']
+import { importedMaps } from './map-catalog.js'
+export const maps = [
+  'Blackwood Manor',
+  'Outpost Frostbite',
+  'Sunken Temple',
+  ...importedMaps.map((m) => m.name),
+]
+export const mapTheme = (i) => (i < 3 ? i : (importedMaps[i - 3]?.theme ?? 2))
 export const areas = [
   'Estate grounds • Twilight',
   'Research base • Snowfall',
   'Temple ruins • High noon',
+  ...importedMaps.map((m) => m.id + ' • Imported operations'),
 ]
 export const hats = [
   'None',
@@ -39,7 +47,7 @@ export const defaults = {
   bots: true,
 }
 export const ranges = {
-  map: [0, 2],
+  map: [0, maps.length - 1],
   max: [4, 16],
   soloRole: [0, 6],
   fillTo: [4, 16],

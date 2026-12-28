@@ -182,8 +182,10 @@ export class LocalMotion {
     this.errZ *= Math.exp(-19 * dt)
     p.x += this.errX
     p.z += this.errZ
-    if (Math.abs(p.x - this.pose[0]) + Math.abs(p.z - this.pose[2]) > 0.0001)
+    if (Math.abs(p.x - this.pose[0]) + Math.abs(p.z - this.pose[2]) > 0.0001) {
       clipLead(this.pose, p, this.boxes, this.panels, this.crouch)
+      this.clip?.(this.pose, p, this.panels, this.crouch)
+    }
     const dy = this.pose[1] - this.y
     const lift = this.ground ? 0 : clamp(this.vertical * (at - this.lastAt) * 0.001, -0.26, 0.26)
     const jump = this.ground && at - this.jumpAt < 180 ? Math.min(0.19, (at - this.jumpAt) * 0.005) : 0

@@ -1,6 +1,6 @@
-# False Signal 0.11.0
+# False Signal 0.12.0
 
-An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All three maps, the GLBs, the material maps and the interface art ship with the game.
+An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All 20 selectable maps, the GLBs, the material maps and the interface art ship with the game.
 
 ## Handling and performance
 
@@ -154,6 +154,44 @@ Aim at a corpse and press E to confirm it. The report records time, weapon, role
 
 Side stairs connect the lower passages. Crouch through the vents. Operate the tester on yourself and watch for green or red. Sabotage reverses the result. Traitors can open the concealed panel along the north chamber, activate trap switches and use the camera console. Click to change among three CCTV viewpoints and press E to leave the feed.
 
+### Imported map collection (0.12.0)
+
+The host now has **20 map choices**: the three False Signal originals plus all 17 BSP entries from the supplied `maps.zip`:
+
+| Imported location | Source |
+| --- | --- |
+| Forest | cs_forest |
+| Italy | cs_italy |
+| Militia | cs_militia |
+| Office | cs_office |
+| Aztec | de_aztec |
+| Cobblestone | de_cbble |
+| Dust | de_dust |
+| Dust II | de_dust2 |
+| Dust II · 2×2 | de_dust2_2x2 |
+| Dust II · 2×2 (alternate filename) | de_dust2x2 |
+| Dust II · Long | de_dust2_long |
+| Inferno | de_inferno |
+| Nuke | de_nuke |
+| Train | de_train |
+| Tuscan | de_tuscan |
+| Westwood | de_westwood |
+| Snow | fy_snow |
+
+The two 2×2 files have identical bytes, so both menu entries share one asset set. The other maps use their own supplied geometry. Original baked RGB lightmaps and embedded textures are converted into browser-readable geometry and PNGs. External WAD textures not included in the archive are represented by False Signal materials instead. The server uses the same triangles for collisions, shooting and line of sight. Map-specific spawn positions, supported brush doors, breakable brush surfaces and ladder brush volumes are imported. On a ladder, use the forward/back keys and look up or down to climb.
+
+Each imported map receives original False Signal weapon pickups, movable props, a traitor tester, a secured operations room with a CCTV console and a traitor-operated gas trap. Locations are selected from the walkable areas of the supplied geometry. Supplied NAV paths are used to guide bots through connected areas; maps without NAV files use sampled floor locations. As on the original maps, bot navigation is approximate.
+
+The imported maps preserve the supplied architecture, but are not complete GoldSrc engine emulations. Original game modes, scripted entity logic (including moving trains/elevators), external models, sprites, skyboxes and WAD libraries are not bundled. Recognizable missing assets are not recreated. Only redistribute the supplied maps and related assets if you have the necessary rights.
+
+Map data is downloaded only when selected in the lobby. The browser keeps the most recently loaded map, while the server keeps a bounded three-map metadata cache. JSON map data is compressed in transit, and rendering uses grouped material geometry and original baked lighting. A change of map returns to the same private lobby workflow.
+
+The converted assets are already included. To regenerate them locally from the same source archive (optional, requires Python, NumPy and Pillow):
+
+```sh
+npm run maps:import -- path/to/maps.zip
+```
+
 Random mutators select Low Gravity, Sudden Death, Fog of War, Pistols & Knives Only or Double Credits. The weapon restriction removes heavy pickups and disables the Newton launcher. Standard tools and role utility items remain available.
 
 ## Voice and hosting
@@ -230,7 +268,7 @@ Optional WebP versions of large PNGs are included. The server selects them for c
 
 Run `npm test` for the Node tests. Run `npm run test:voice` with Chrome installed, or set `CHROME_PATH` to a compatible Chromium executable. The browser test uses a synthesized tone, two browser pages and a local room. It checks receipt and silence after push-to-talk is released.
 
-Run `npm run test:play` with the same Chrome setup to exercise the desktop WebGL 2 client on all three maps. It checks the settings screen, movement, scoped aiming, one recoil event for one shot, reload, spectating, preset changes and round cleanup. The browser tests use development dependencies.
+Run `npm run test:play` with the same Chrome setup to exercise the desktop WebGL 2 client on all three original maps. It checks the settings screen, movement, scoped aiming, one recoil event for one shot, reload, spectating, preset changes and round cleanup. Run `npm run test:maps` with the same browser setup to load all 17 imported map selections and check the renderer. The Node suite also tests 16-player starts, ground support, gated traitor rooms, testers, traps and panels on every imported selection. The browser tests use development dependencies.
 
 Run `npm run benchmark` to replay six seconds of deterministic preparation movement with 16 players on Blackwood Manor. It compares each recipient’s reconstructed state with the full JSON snapshot for all 1,920 deliveries. It reports uncompressed JSON payload sizes. WebSocket framing, voice, transport overhead and gameplay events are excluded. During play the server simulates and syncs at 20 Hz, sends recipients only changed state between full refreshes and falls back to a fresh snapshot after a missing baseline. Lobby and results updates run at 5 Hz.
 

@@ -21,7 +21,7 @@ const pack = promisify(gzip)
 async function encoded(file, tag) {
   let cached = compressed.get(file)
   if (cached?.tag !== tag) {
-    if (compressed.size >= 96) compressed.delete(compressed.keys().next().value)
+    if (compressed.size >= 48) compressed.delete(compressed.keys().next().value)
     cached = { tag, data: fs.promises.readFile(file).then((data) => pack(data, { level: 4 })) }
     compressed.set(file, cached)
   }
@@ -103,7 +103,7 @@ export function createServer(tls = null) {
           }
         }
       }
-      const canPack = stat.size > 2048 && /\.(glb|js|css|html)$/.test(real)
+      const canPack = stat.size > 2048 && /\.(glb|js|css|html|json)$/.test(real)
       if (canPack) res.setHeader('Vary', 'Accept-Encoding')
       const gz = canPack && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding'] || '')
       const tag = 'W/"' + stat.size + '-' + Math.floor(stat.mtimeMs) + '-' + (gz ? 'gzip' : mime) + '"'
