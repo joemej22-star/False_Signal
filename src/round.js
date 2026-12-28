@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto'
+import { spreadFor, zoomable } from '../public/handling.js'
 import { Arena, vec, eye, aiming, point } from './world.js'
 import {
   training,
@@ -21,8 +22,21 @@ import {
   label,
   calls,
 } from '../public/rules.js'
+// Cache common transforms once per server step. Keep role and voice fields per recipient.
+const frameUnits = new WeakMap()
 const pick = (a) => a[randomInt(a.length)]
-const nearest = (list, p) => list.sort((a, b) => distance(a, p) - distance(b, p))[0]
+function nearest(list, p) {
+  let best,
+    min = Infinity
+  for (const v of list) {
+    const d = (v.x - p.x) ** 2 + (v.y - p.y) ** 2 + (v.z - p.z) ** 2
+    if (d < min) {
+      best = v
+      min = d
+    }
+  }
+  return best
+}
 const names = [
   'Vesper',
   'Hollow',
@@ -365,11 +379,14 @@ export class Room {
     if (!p.inv[slot] || slot === p.slot) return
     this.arena.release(p)
     p.slot = slot
+    p.queuedShot = null
+    p.input.aim = false
     p.reload = 0
   }
   useUp(p, id) {
     p.inv = p.inv.filter((k) => k !== id)
     p.slot = 2
+    p.queuedShot = null
     p.reload = 0
   }
   buy(p, id, timer) {
@@ -403,6 +420,9 @@ export class Room {
       (q) => q !== v && q !== k && distance(v, q) < 32 && this.arena.sight(eye(q), eye(v)),
     )
     v.alive = false
+    v.queuedShot = null
+    v.jumpBuffer = 0
+    v.reload = 0
     v.hp = 0
     v.voice = ''
     v.flash = false
@@ -678,9 +698,12 @@ export class Room {
   reload(p) {
     let id = p.inv[p.slot],
       cap = guns[id]?.[3]
-    if (cap && !p.reload && p.ammo[id] < cap) p.reload = this.now + (id === 'shotgun' ? 1800 : 1350)
+    if (cap && !p.reload && p.ammo[id] < cap) {
+      p.queuedShot = null
+      p.reload = this.now + (id === 'shotgun' ? 1800 : 1350)
+    }
   }
-  shoot(p, alt = false, extra = 0) {
+  shoot(p, alt = false, extra = 0, shot = 0) {
     let id = p.inv[p.slot],
       g = guns[id]
     if (p.fire > this.now || p.reload || !id) return
@@ -689,7 +712,7 @@ export class Room {
       return this.gadget(p, id, alt)
     }
     if (alt || this.phase !== 'live') return
-    let [name, dmg, delay, cap, count, spread, len] = g
+    let [name, dmg, delay, cap, count, , len] = g
     if (cap && !p.ammo[id]) {
       this.reload(p)
       return
@@ -703,9 +726,10 @@ export class Room {
       hitAny = false,
       impacts = []
     if (!quiet) this.noise = { ...up(p), until: this.now + 3500 }
+    const spread = spreadFor(id, p.moving, p.crouch, p.input.aim, !p.ground) + extra
+    const jitter = () => (Math.random() - 0.5) * 2 * spread
+    let headshot = false
     for (let j = 0; j < count; j++) {
-      let jitter = () =>
-        (Math.random() - 0.5) * 2 * (spread + extra + (p.moving && !p.crouch ? 0.009 : 0))
       let d = direction(p.yaw + jitter(), p.pitch + jitter()),
         hit = a.ray(origin, d, len, p)
       let obj = hit?.obj,
@@ -732,6 +756,7 @@ export class Room {
           break
         }
         let head = hit.pos.y - v.y > (v.crouch ? 0.91 : 1.43)
+        if (head && cap) headshot = true
         let critical =
           (id === 'tactical_knife' && Math.cos(p.yaw - v.yaw) > 0.38) ||
           (id === 'golden_deagle' && traitor(v.role))
@@ -751,10 +776,10 @@ export class Room {
     }
     if (hitAny) {
       p.hits++
-      if (!p.bot) this.send(p, { type: 'hit' })
+      if (!p.bot) this.send(p, { type: 'hit', headshot })
     }
     this.broadcast(
-      { type: 'shot', id: p.id, weapon: id, origin: vec(origin), impacts, quiet },
+      { type: 'shot', id: p.id, weapon: id, origin: vec(origin), impacts, quiet, shot },
       (q) => !quiet || distance(q, p) < 9 || q.id === p.id,
     )
   }
@@ -890,7 +915,10 @@ export class Room {
       p.yaw = clamp(m.yaw, -1e5, 1e5)
       p.pitch = clamp(m.pitch, -1.54, 1.54)
       p.lastSeen = this.now
+      if (Number.isSafeInteger(m.inputId) && m.inputId > 0) p.inputId = m.inputId
+      if (m.jump && !p.input.jump && (p.alive || p.possess)) p.jumpBuffer = 3
       p.input = {
+        aim: !!m.aim && zoomable(p.inv[p.slot]),
         f: clamp(m.f, -1, 1),
         s: clamp(m.s, -1, 1),
         lean: clamp(m.lean, -1, 1),
@@ -920,7 +948,21 @@ export class Room {
       p.flash = !p.flash
       p.lastFlash = this.now
     }
-    if (m.type === 'fire') this.shoot(p, !!m.alt)
+    if (m.type === 'fire') {
+      const id = p.inv[p.slot],
+        shot = Number.isSafeInteger(m.shot) ? m.shot : 0
+      // A single early click can wait for the end of the cooldown. Never shorten it.
+      if (
+        this.phase === 'live' &&
+        !m.alt &&
+        guns[id] &&
+        !p.reload &&
+        p.fire > this.now &&
+        p.fire - this.now <= 75
+      ) {
+        p.queuedShot ??= { id, shot, expires: p.fire + 100 }
+      } else if (!p.queuedShot) this.shoot(p, !!m.alt, 0, shot)
+    }
     if (m.type === 'reload') this.reload(p)
     if (m.type === 'use' && this.now >= p.action) {
       p.action = this.now + 320
@@ -968,12 +1010,18 @@ export class Room {
         p.ammo[id] = guns[id]?.[3] || 0
         p.reload = 0
       }
+      if (p.queuedShot && now >= p.fire) {
+        const pending = p.queuedShot
+        p.queuedShot = null
+        if (now <= pending.expires && pending.id === p.inv[p.slot]) this.shoot(p, false, 0, pending.shot)
+      }
       if (p.bot) this.bot(p)
       if (p.warp && now >= p.warp) {
         p.warp = 0
         p.rb.setTranslation(up(p.mark, p.crouch ? 0.61 : 0.89), true)
         Object.assign(p, p.mark)
-        p.vy = 0
+        p.vx = p.vy = p.vz = 0
+        p.jumpBuffer = p.grace = 0
       }
       let fall = a.walk(p)
       if (fall > 0) this.damage(p, now - p.lastPush?.at < 4000 ? p.lastPush.p : null, fall, 'Impact')
@@ -1026,8 +1074,9 @@ export class Room {
     this.checkWin()
   }
   frame() {
-    return {
+    const frame = {
       type: 'state',
+      seq: this.seq,
       code: this.code,
       host: this.host,
       settings: this.settings,
@@ -1039,7 +1088,7 @@ export class Room {
       ...(this.arena
         ? {
             props: this.arena.snapshot(),
-            panels: this.arena.open,
+            panels: { ...this.arena.open },
             loot: this.loot,
             devices: this.objects.map(({ x, y, z, type, id, end }) => ({ x, y, z, type, id, end })),
             trap: this.trapEnd,
@@ -1048,11 +1097,33 @@ export class Room {
           }
         : {}),
     }
+    const shared = new Map()
+    for (const q of this.players.values()) {
+      const unit = { ...publicInfo(q), karma: q.karma }
+      if (this.arena && q.alive)
+        Object.assign(unit, {
+          pos: vec(q),
+          yaw: +q.yaw.toFixed(4),
+          pitch: +q.pitch.toFixed(4),
+          c: q.crouch,
+          lean: q.lean,
+          speed: q.moving,
+          airborne: !q.ground,
+          held: q.inv[q.slot],
+          flash: q.flash,
+          hidden: q.hidden,
+          emote: q.emoting > this.now ? q.emote : -1,
+        })
+      shared.set(q.id, unit)
+    }
+    frameUnits.set(frame, shared)
+    return frame
   }
   snapshot(p, base = this.frame()) {
     const active = !!this.arena,
       post = this.phase === 'post',
       radio = traitor(p.role) && p.alive
+    const shared = frameUnits.get(base)
     const roster = this.all.map((q) => {
       let publicRole =
         post || q === p || q.confirmed || (!p.alive && active)
@@ -1066,20 +1137,7 @@ export class Room {
         (this.phase === 'lobby' || post || q.alive === p.alive) && (q.voice !== 'radio' || radio)
           ? q.voice
           : ''
-      let unit = { ...publicInfo(q), voice, role: publicRole, state, ally, karma: q.karma }
-      if (active && q.alive)
-        Object.assign(unit, {
-          pos: vec(q),
-          yaw: +q.yaw.toFixed(4),
-          pitch: +q.pitch.toFixed(4),
-          c: q.crouch,
-          lean: q.lean,
-          speed: q.moving,
-          held: q.inv[q.slot],
-          flash: q.flash,
-          hidden: q.hidden,
-          emote: q.emoting > this.now ? q.emote : -1,
-        })
+      let unit = { ...shared.get(q.id), voice, role: publicRole, state, ally }
       return unit
     })
     const me = active
@@ -1088,7 +1146,15 @@ export class Room {
           role: p.role,
           alive: p.alive,
           hp: p.hp,
-          inv: p.inv,
+          inv: p.inv.slice(),
+          motion: [
+            p.ack,
+            Math.round(p.vx * 100) / 100,
+            Math.round(p.vz * 100) / 100,
+            Math.round(p.vy * 100) / 100,
+            +p.ground,
+            +p.winded,
+          ],
           slot: p.slot,
           ammo: p.ammo[p.inv[p.slot]],
           reload: p.reload,

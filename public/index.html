@@ -72,13 +72,15 @@
       </main>
       <section id="sub" hidden></section>
       <footer>
-        <div><span class="bars"></span> V0.10.0 <span class="slash">/</span> PRIVATE MATCHES</div>
+        <div><span class="bars"></span> V0.11.0 <span class="slash">/</span> PRIVATE MATCHES</div>
         <div class="place"><i data-i="pin"></i>BLACKWOOD MANOR <span class="slash">/</span> 01 — 03</div>
       </footer>
     </div>
     <section id="lobby" hidden></section>
     <canvas id="game" hidden></canvas>
     <section id="hud" hidden>
+      <div id="scope" hidden></div>
+      <div id="stats" hidden></div>
       <div id="timer"></div>
       <div id="objective"></div>
       <div id="identity"></div>
@@ -88,7 +90,12 @@
       <div id="hit">×</div>
       <div id="ids"></div>
       <div id="prompt"></div>
-      <div id="health"></div>
+      <div id="health">
+        <div class="vitals"><b id="hp"></b><span id="unit"></span><strong id="ammo"></strong></div>
+        <div class="bar"><span id="life"></span></div>
+        <div class="bar"><span id="stamina"></span></div>
+      </div>
+      <div id="reload" hidden><i></i>Reloading</div>
       <div id="inv"></div>
       <div id="hint"></div>
       <div id="transmit"></div>

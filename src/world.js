@@ -1,6 +1,7 @@
 import R from '@dimforge/rapier3d-compat'
 import { layout } from '../public/maps.js'
 import { sizes, move, direction, up, distance, clamp } from '../public/rules.js'
+import { steering } from '../public/handling.js'
 await R.init()
 export const point = (x, y, z) => ({ x, y, z })
 export const vec = (p) => [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)]
@@ -61,6 +62,7 @@ export class Arena {
     this.driver.setApplyImpulsesToDynamicBodies(true)
     this.driver.setCharacterMass(32)
     for (let [x, y, z, k] of this.map.props) this.prop(point(x, y, z), k)
+    this.gravity = low ? -8 : -21
     this.w.step()
   }
   toggle(key, open = !this.open[key]) {
@@ -71,8 +73,17 @@ export class Arena {
   }
   spawn(p, at) {
     Object.assign(p, up(at), {
+      vx: 0,
+      vz: 0,
       vy: 0,
       ground: false,
+      grace: 0,
+      jumpBuffer: 0,
+      jumpHeld: false,
+      inputId: 0,
+      ack: 0,
+      winded: false,
+      queuedShot: null,
       crouch: false,
       lean: 0,
       boost: point(0, 0, 0),
@@ -209,28 +220,28 @@ export class Arena {
         p.rb.setTranslation(up(p, crouch ? 0.6 : 0.88), true)
       }
     }
+    p.ack = p.inputId
     p.lean = i.lean || 0
     if (p.lean && !this.sight(up(p, 1), eye(p))) p.lean = 0
-    let f = i.f || 0,
-      s = i.s || 0,
-      m = Math.hypot(f, s),
-      fast = i.fast && m > 0 && p.stamina > 1 && !crouch && !p.winded
+    const fast = i.fast && (i.f || i.s) && p.stamina > 1 && !p.crouch && !p.winded && !i.aim
     p.stamina = clamp(p.stamina + (fast ? -1.06 : 0.64), 0, 100)
     if (p.stamina <= 1) p.winded = true
     if (p.stamina > 22) p.winded = false
-    let speed = (crouch ? 2.15 : fast ? 6.5 : 4.25) / Math.max(m, 1)
-    p.moving = m ? speed : 0
-    if (i.jump && p.ground) {
+    steering(p, i, p.yaw, p.crouch, fast, p.ground, 0.05)
+    // A tap survives key-up between packets. Allow two ticks beyond a ledge.
+    if (i.jump && !p.jumpHeld) p.jumpBuffer = 3
+    p.jumpHeld = !!i.jump
+    if (p.ground) p.grace = 2
+    if (p.jumpBuffer > 0 && p.grace > 0) {
       p.vy = 7.5
       p.ground = false
+      p.jumpBuffer = p.grace = 0
+    } else {
+      if (!p.ground && p.grace > 0) p.grace--
+      if (p.jumpBuffer > 0) p.jumpBuffer--
     }
-    p.vy = Math.max(-34, p.vy + this.w.gravity.y * 0.05)
-    let wish = move(
-      move(point(0, p.vy, 0), direction(p.yaw), f * speed),
-      direction(p.yaw - Math.PI / 2),
-      s * speed,
-    )
-    wish = move(wish, p.boost)
+    p.vy = Math.max(-34, p.vy + this.gravity * 0.05)
+    let wish = move(point(p.vx, p.vy, p.vz), p.boost)
     p.boost = scl(p.boost, 0.87)
     this.driver.computeColliderMovement(
       p.col,
@@ -242,7 +253,12 @@ export class Arena {
     const delta = this.driver.computedMovement(),
       next = move(p.rb.translation(), delta)
     p.rb.setNextKinematicTranslation(next)
-    p.ground = this.driver.computedGrounded()
+    p.ground = this.driver.computedGrounded() && p.vy <= 0
+    p.moving = Math.round(Math.hypot(delta.x, delta.z) * 200) / 10
+    if (p.moving < 0.1) p.moving = 0
+    // Lose drive into solid surfaces, preserving the component along the wall.
+    if (Math.abs(delta.x * 20) < Math.abs(p.vx) * 0.1) p.vx = 0
+    if (Math.abs(delta.z * 20) < Math.abs(p.vz) * 0.1) p.vz = 0
     let fall = 0
     if (p.ground && p.vy < 0) {
       fall = Math.max(0, -p.vy - 12) * 6
@@ -282,17 +298,21 @@ export class Arena {
       o.rb.applyImpulse(scl(v, 5), true)
       p.ect -= 2
     }
-    if (i.jump && p.ect >= 25) {
-      o.rb.applyImpulse(point(0, 47, 0), true)
-      p.ect -= 25
-      i.jump = false
+    if (p.jumpBuffer > 0 || (i.jump && !p.jumpHeld)) {
+      p.jumpBuffer = 0
+      if (p.ect >= 25) {
+        o.rb.applyImpulse(point(0, 47, 0), true)
+        p.ect -= 25
+      }
     }
+    p.jumpHeld = !!i.jump
     p.ect = clamp(p.ect + 0.65, 0, 100)
   }
   unhaunt(p) {
     let o = this.props.get(p.possess)
     if (o) o.ghost = ''
     p.possess = 0
+    p.jumpBuffer = 0
   }
   step(now) {
     for (let o of this.props.values()) {
@@ -300,7 +320,7 @@ export class Arena {
         o.rb.setLinvel(point(Math.random() * 16 - 8, 7, Math.random() * 16 - 8), true)
         o.curse = now + 2400
       }
-      if (o.rb.translation().y < -8) o.rb.setTranslation(point(0, 2, 9), true)
+      if (!o.rb.isSleeping() && o.rb.translation().y < -8) o.rb.setTranslation(point(0, 2, 9), true)
     }
     this.w.step()
   }
@@ -309,14 +329,26 @@ export class Arena {
       let q = b.rotation()
       return [...vec(b.translation()), ...vec(q), +q.w.toFixed(3)]
     }
-    return [...this.props.values()].map((o) => [
-      o.id,
-      o.kind,
-      ...pose(o.rb),
-      o.info?.id || '',
-      o.limbs.map((l) => pose(l.b)),
-      !!o.info?.blade,
-    ])
+    return [...this.props.values()].map((o) => {
+      // Poses are immutable. Sleeping bodies can share their packed data across ticks.
+      if (
+        o.rest &&
+        o.rb.isSleeping() &&
+        o.limbs.every((l) => l.b.isSleeping()) &&
+        o.rest[11] === !!o.info?.blade
+      )
+        return o.rest
+      const data = [
+        o.id,
+        o.kind,
+        ...pose(o.rb),
+        o.info?.id || '',
+        o.limbs.map((l) => pose(l.b)),
+        !!o.info?.blade,
+      ]
+      o.rest = o.rb.isSleeping() && o.limbs.every((l) => l.b.isSleeping()) ? data : null
+      return data
+    })
   }
   close() {
     this.w.free()

@@ -8,6 +8,17 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { box, round, tube, ball, asset, outfit, prop, preload } from './models.js'
 import { label, traitor, roles, weaponFiles, clamp, direction, mutations } from './rules.js'
 import { layout } from './maps.js'
+import {
+  LocalMotion,
+  PoseTrack,
+  ResolutionBudget,
+  zoomable,
+  scope,
+  spreadFor,
+  kicks,
+  smoothing,
+} from './handling.js'
+import { Impacts } from './effects.js'
 import { classicWeapon, classicVersion, makeAnimator } from './classic-assets.js'
 // Collapse rigid subassemblies while leaving pivots and imported textured meshes intact.
 const batchCache = new Map()
@@ -48,7 +59,6 @@ function batchObject(g, key) {
   return root.clone()
 }
 const V = (...v) => new T.Vector3(...v),
-  lerp = T.MathUtils.lerp,
   rad = Math.PI / 2,
   $ = (s) => document.querySelector(s)
 const loader = new T.TextureLoader(),
@@ -57,8 +67,8 @@ let models
 export function loadAssets() {
   return (models ??= preload())
 }
-function renderer(canvas, alpha = false) {
-  let r = new T.WebGLRenderer({ canvas, alpha, powerPreference: 'high-performance', antialias: true })
+function renderer(canvas, alpha = false, antialias = true) {
+  let r = new T.WebGLRenderer({ canvas, alpha, powerPreference: 'high-performance', antialias })
   r.toneMapping = T.ACESFilmicToneMapping
   r.toneMappingExposure = 1.14
   r.shadowMap.enabled = true
@@ -131,12 +141,12 @@ function tile(name, type = 'albedo') {
   if (tiles.has(k)) return tiles.get(k)
   let tex = loader.load('/assets/textures/' + name + '_' + type + '.png')
   tex.wrapS = tex.wrapT = T.RepeatWrapping
-  tex.anisotropy = 4
+  tex.anisotropy = 2
   if (type === 'albedo') tex.colorSpace = T.SRGBColorSpace
   tiles.set(k, tex)
   return tex
 }
-function palette(index) {
+function palette(index, used) {
   const colors = {
     plaster: 0xd5bfac,
     metal: 0x455769,
@@ -177,13 +187,13 @@ function palette(index) {
     }
     if (
       name &&
+      (used.has(k) || ['oak', 'slate', 'carpet', 'metal'].includes(k)) &&
       !(k === 'sand' && index !== 2) &&
       !(['slate', 'books', 'carpet', 'plaster', 'cobble'].includes(k) && index !== 0) &&
       !(k === 'snow' && index !== 1)
     ) {
       o.map = tile(name)
-      o.normalMap = tile(name, 'normal')
-      o.roughnessMap = tile(name, 'roughness')
+      o.userData = { source: name }
       o.normalScale = new T.Vector2(0.58, 0.58)
     }
     if (lit) {
@@ -241,7 +251,7 @@ function sign(b) {
   return m
 }
 function scenery(scene, map) {
-  let mats = palette(map.index),
+  let mats = palette(map.index, new Set([...map.boxes, ...map.decor].map((o) => o.m))),
     groups = {},
     panels = {},
     blocks = [],
@@ -437,12 +447,35 @@ function scenery(scene, map) {
     solids.push(m)
     geos.forEach((g) => g.dispose())
   }
+  // Each panel still opens independently. Collapse local trim and books by material.
+  for (const root of Object.values(panels)) {
+    const batches = new Map()
+    for (const m of root.children) {
+      if (!batches.has(m.material)) batches.set(m.material, [])
+      batches.get(m.material).push(m.geometry)
+    }
+    root.clear()
+    for (const [material, parts] of batches) {
+      const mesh = new T.Mesh(parts.length === 1 ? parts[0] : mergeGeometries(parts), material)
+      if (parts.length > 1) for (const part of parts) part.dispose()
+      mesh.castShadow = !material.transparent && !material.emissive.getHex()
+      mesh.receiveShadow = true
+      root.add(mesh)
+    }
+  }
   for (let l of map.labels) scene.add(sign(l))
+  scene.traverse((n) => {
+    n.updateMatrix()
+    n.matrixAutoUpdate = false
+  })
   const night = map.index === 0,
     cold = map.index === 1
-  let sky = loader.load('/assets/textures/skybox_' + (cold ? 'blizzard' : 'twilight') + '.png')
-  sky.mapping = T.EquirectangularReflectionMapping
-  sky.colorSpace = T.SRGBColorSpace
+  let sky
+  if (map.index !== 2) {
+    sky = loader.load('/assets/textures/skybox_' + (cold ? 'blizzard' : 'twilight') + '.png')
+    sky.mapping = T.EquirectangularReflectionMapping
+    sky.colorSpace = T.SRGBColorSpace
+  }
   if (map.index === 2) {
     const cv = document.createElement('canvas')
     cv.width = 16
@@ -518,7 +551,7 @@ function scenery(scene, map) {
     }),
   )
   scene.add(specks)
-  return { blocks, panels, bulbs, sun, specks, sky }
+  return { blocks, panels, bulbs, sun, specks, sky, mats }
 }
 function tool(id) {
   const models = {
@@ -624,6 +657,8 @@ function actor(q) {
   return {
     g,
     bones,
+    track: new PoseTrack(),
+    elapsed: 0,
     outline,
     det: q.role === 'Detective',
     animator: makeAnimator(g),
@@ -665,7 +700,7 @@ function skinCorpse(o) {
     aimAlong(b, c, direction.clone(), 0.66)
   }
 }
-function animate(a, q, t, dt) {
+function animate(a, q, t, dt, angles = q) {
   if (a.animator) {
     const stance = q.c
       ? q.speed > 0.5
@@ -685,7 +720,7 @@ function animate(a, q, t, dt) {
           : 'device'
     a.animator.play(stance + '_' + style)
     a.animator.update(dt)
-    a.g.rotation.set(q.emote === 3 ? -0.45 : 0, q.yaw, q.lean * 0.12, 'YXZ')
+    a.g.rotation.set(q.emote === 3 ? -0.45 : 0, angles.yaw, angles.lean * 0.12, 'YXZ')
     if (q.emote === 0) armPose(a.g, 'Right', [0.75, 0.2, -0.1], [-0.65, 0.95, -0.25], 0.9)
     if (q.emote === 1) armPose(a.g, 'Right', [0.7, 0.75, 0], [Math.sin(t * 10) * 0.65, 1, 0], 0.9)
     if (q.emote === 2) {
@@ -701,20 +736,37 @@ function animate(a, q, t, dt) {
   let step = Math.sin(t * (q.speed > 5 ? 14 : 10)) * Math.min(1, q.speed * 0.38)
   L.rotation.x = step * 0.48
   R.rotation.x = -step * 0.48
-  r.rotation.set(1.23 + q.pitch, -0.07, 0.11)
-  l.rotation.set(1.06 + q.pitch, -0.26, -0.55)
+  r.rotation.set(1.23 + angles.pitch, -0.07, 0.11)
+  l.rotation.set(1.06 + angles.pitch, -0.26, -0.55)
   if (q.emote === 0) r.rotation.set(2.61, 0, -0.31)
   if (q.emote === 1) r.rotation.set(2.92, 0, 0.61 + 0.47 * Math.cos(t * 13))
   if (q.emote === 2) {
     l.rotation.set(2.87, 0, -0.72)
     r.rotation.set(2.87, 0, 0.72)
   }
-  a.g.rotation.set(q.emote === 3 ? -0.62 : 0, q.yaw, q.lean * 0.12, 'YXZ')
+  a.g.rotation.set(q.emote === 3 ? -0.62 : 0, angles.yaw, angles.lean * 0.12, 'YXZ')
   a.g.scale.y = q.c ? 0.66 : 1
 }
 export class View {
-  constructor(canvas) {
-    this.r = renderer(canvas)
+  constructor(canvas, quality = 'Balanced') {
+    this.r = renderer(canvas, false, quality !== 'Performance')
+    this.motion = new LocalMotion()
+    this.budget = new ResolutionBudget()
+    this.frustum = new T.Frustum()
+    this.proj = new T.Matrix4()
+    this.bound = new T.Sphere(V(), 1.49)
+    this.lineOfSight = new T.Ray()
+    this.contact = V()
+    this.tags = []
+    this.hud = {
+      ids: $('#ids'),
+      prompt: $('#prompt'),
+      cross: $('#cross'),
+      scope: $('#scope'),
+      stats: $('#stats'),
+      overlay: $('#overlay'),
+      chat: $('#chat'),
+    }
     this.canvas = canvas
     this.overlayScene = new T.Scene()
     this.handCam = new T.PerspectiveCamera(61, 1, 0.012, 5)
@@ -723,7 +775,6 @@ export class View {
     this.overlayScene.add(sun, new T.HemisphereLight(0xd8f2ff, 0x6f7584, 1.95))
     this.cam = new T.PerspectiveCamera(76, 1, 0.044, 160)
     this.tick = 0
-    this.fx = []
     this.yaw = 0
     this.pitch = 0
     this.quality = 'Balanced'
@@ -731,16 +782,45 @@ export class View {
     this.viewMode = 0
     this.cameraFeed = -1
   }
-  begin(s, quality) {
+  begin(s, quality, options = {}) {
     this.disposeWorld()
+    this.options = options
+    this.motion.reset()
+    this.budget.reset()
+    this.s = null
+    this.me = null
+    this.qualityLevel = null
+    this.tags.length = 0
+    this.hud.ids.replaceChildren()
     this.scene = new T.Scene()
     this.map = layout(s.settings.map)
     this.terrain = scenery(this.scene, this.map)
     this.actors = new Map()
     this.phys = new Map()
     this.items = new Map()
-    this.fx = []
+    this.effects = new Impacts(this.scene)
     this.viewMode = 0
+    this.lastSun = 0
+    this.lastBulb = 0
+    this.statTime = performance.now()
+    this.frameCount = 0
+    this.lastRenderTime = 0
+    this.handCache = new Map()
+    this.kick =
+      this.bounce =
+      this.aim =
+      this.walkWeight =
+      this.sprint =
+      this.strafe =
+      this.pullX =
+      this.pullY =
+        0
+    this.fired = 0
+    this.hud.scope.hidden = true
+    this.hud.cross.hidden = false
+    this.hud.stats.hidden = true
+    this.hud.stats.textContent = ''
+    this.gap = -1
     this.cameraFeed = -1
     this.scene.fog = new T.FogExp2(
       [0x546679, 0xb9d7e5, 0xebb574][s.settings.map],
@@ -771,8 +851,7 @@ export class View {
     this.me = s.roster.find((q) => q.id === s.me.id)
     this.yaw = this.me.yaw
     this.pitch = this.me.pitch
-    this.cam.position.fromArray(this.me.pos).y += 1.57
-    this.recoil = 0
+    this.cam.position.fromArray(this.me.pos || [0, 1, 0]).y += 1.57
     this.sway = 0
     this.current = ''
     this.free = V()
@@ -781,8 +860,14 @@ export class View {
     this.sync(s)
   }
   disposeWorld() {
-    this.hand?.animator?.dispose()
-    this.hand?.removeFromParent()
+    for (const hand of this.handCache?.values() || []) {
+      hand.animator?.dispose()
+      hand.removeFromParent()
+      hand.traverse((n) => {
+        if (n.skeleton) n.skeleton.dispose()
+      })
+    }
+    this.handCache?.clear()
     this.hand = null
     for (const a of this.actors?.values() || []) a.animator?.dispose()
     this.composer?.passes.forEach((p) => p.dispose())
@@ -790,6 +875,8 @@ export class View {
     this.composer = null
     if (!this.scene) return
     this.scene.traverse((o) => {
+      if (o.skeleton) o.skeleton.dispose()
+      if (o.isInstancedMesh) o.dispose()
       if (o.userData.classicShared) {
         if (o.userData.classicTint) o.material.dispose()
         return
@@ -802,24 +889,60 @@ export class View {
       if (o.shadow) o.shadow.dispose()
     })
     this.terrain.sky.dispose()
-    this.scene = null
+    this.scene = this.effects = this.terrain = this.s = null
+    this.actors.clear()
+    this.items.clear()
+    this.phys.clear()
+    this.r.renderLists.dispose()
+    for (const group of batchCache.values())
+      group.traverse((n) => {
+        if (n.isMesh) {
+          n.geometry.dispose()
+          n.material.dispose()
+        }
+      })
     batchCache.clear()
   }
   resize() {
-    let w = innerWidth,
-      h = innerHeight
-    this.r.setPixelRatio(
-      this.quality === 'Performance'
-        ? 0.75
-        : Math.min(this.quality === 'Ultra' ? 1.5 : 1, devicePixelRatio),
-    )
-    this.r.setSize(w, h, false)
-    this.r.shadowMap.enabled = this.quality !== 'Performance'
-    for (let c of [this.cam, this.handCam]) {
+    const w = innerWidth,
+      h = innerHeight,
+      ultra = this.quality === 'Ultra',
+      low = this.quality === 'Performance'
+    if (this.quality !== this.qualityLevel) {
+      this.qualityLevel = this.quality
+      this.budget.reset()
+      this.r.shadowMap.enabled = !low
+      const { sun, bulbs, mats } = this.terrain
+      const resolution = ultra ? 2048 : 1024
+      if (sun.shadow.mapSize.x !== resolution) {
+        sun.shadow.dispose()
+        sun.shadow.map = null
+        sun.shadow.mapSize.set(resolution, resolution)
+      }
+      sun.shadow.autoUpdate = false
+      sun.shadow.needsUpdate = true
+      for (let i = 0; i < bulbs.length; i++) bulbs[i].visible = !low || this.map.index === 0 || i < 2
+      for (const material of Object.values(mats)) {
+        const name = material.userData.source
+        if (!name) continue
+        material.normalMap = low ? null : tile(name, 'normal')
+        material.roughnessMap = low ? null : tile(name, 'roughness')
+        material.needsUpdate = true
+      }
+      if (!ultra && this.composer) {
+        this.composer.passes.forEach((p) => p.dispose())
+        this.composer.dispose()
+        this.composer = null
+      }
+    }
+    const maxRatio = low ? 0.75 : Math.min(ultra ? 1.5 : 1, devicePixelRatio)
+    const ratio = maxRatio * (this.options.adaptive === false ? 1 : this.budget.scale)
+    this.r.setDrawingBufferSize(w, h, ratio)
+    for (const c of [this.cam, this.handCam]) {
       c.aspect = w / h
       c.updateProjectionMatrix()
     }
-    if (this.quality === 'Ultra' && this.scene && !this.composer) {
+    if (ultra && !this.composer) {
       let co = (this.composer = new EffectComposer(this.r))
       co.addPass(new RenderPass(this.scene, this.cam))
       let ssao = new SSAOPass(this.scene, this.cam, w, h, 12)
@@ -830,10 +953,17 @@ export class View {
       co.addPass(new UnrealBloomPass(new T.Vector2(w, h), 0.23, 0.47, 0.86))
       co.addPass(new OutputPass())
     }
-    this.composer?.setSize(w, h)
+    if (this.composer) {
+      this.composer.setPixelRatio(ratio)
+      this.composer.setSize(w, h)
+    }
   }
   sync(s) {
-    let me = s.roster.find((q) => q.id === s.me.id)
+    const at = performance.now()
+    this.received = at
+    const prev = this.s
+    const players = new Map(s.roster.map((q) => [q.id, q]))
+    let me = players.get(s.me.id)
     if (!me.pos && this.me?.pos) {
       this.free.copy(this.cam.position)
       this.viewMode = 0
@@ -843,22 +973,29 @@ export class View {
       this.viewMode = 0
       this.yaw = me.yaw
       this.pitch = me.pitch
+      this.motion.reset()
     }
     this.me = me
     this.s = s
-    for (let [key, m] of Object.entries(this.terrain.panels)) m.visible = !s.panels[key]
+    if (me.pos) this.motion.receive(me, s.me, at, this.map.boxes, s.panels)
+    if (prev?.panels !== s.panels) {
+      for (let [key, m] of Object.entries(this.terrain.panels)) m.visible = !s.panels[key]
+      this.terrain.sun.shadow.needsUpdate = true
+    }
     for (let [id, a] of this.actors)
       if (
-        !s.roster.some(
-          (q) =>
-            q.id === id && q.pos && a.det === (q.role === 'Detective') && a.version === classicVersion,
-        )
+        !players.get(id)?.pos ||
+        a.det !== (players.get(id).role === 'Detective') ||
+        a.version !== classicVersion
       ) {
         this.scene.remove(a.g)
         a.animator?.dispose()
         a.g.traverse((n) => {
+          if (n.skeleton) n.skeleton.dispose()
           if (n.userData.classicTint) n.material.dispose()
         })
+        a.outline.material.dispose()
+        a.outline.geometry.dispose()
         this.actors.delete(id)
       }
     for (let q of s.roster.filter((q) => q.pos)) {
@@ -875,83 +1012,106 @@ export class View {
         a.held = q.held
       }
       a.tgt = q
+      a.track.push(q, s.now)
     }
-    if (this.assetVersion !== classicVersion) {
+    const assetsChanged = this.assetVersion !== classicVersion
+    if (assetsChanged) {
       for (const item of this.items.values()) this.scene.remove(item)
       this.items.clear()
+      for (const hand of this.handCache.values()) {
+        hand.removeFromParent()
+        hand.animator?.dispose()
+        hand.traverse((n) => n.skeleton?.dispose())
+      }
+      this.handCache.clear()
+      this.hand = null
       this.assetVersion = classicVersion
       this.current = ''
     }
-    const exist = new Set()
-    for (let arr of s.props) {
-      let [id, k] = arr
-      exist.add(id)
-      let o = this.phys.get(id)
-      if (!o) {
-        let g,
-          person,
-          limbs = []
-        if (k === 'body') {
-          let q = s.roster.find((p) => p.id === arr[9]) || { color: '#40505c', hat: 0 }
-          person = outfit(q.color, q.hat, q.role === 'Detective')
-          for (let name of ['leftArm', 'leftLeg', 'rightArm', 'rightLeg']) {
-            let part = person.getObjectByName(name),
-              seg = new T.Group()
-            if (part) {
-              part.removeFromParent()
-              part.rotation.set(-rad, 0, 0)
-              part.position.set(0, 0, -0.33)
-              if (name.endsWith('Leg')) part.scale.y = 0.78
-              seg.add(part)
+    if (prev?.props !== s.props) {
+      const exist = new Set()
+      for (let arr of s.props) {
+        let [id, k] = arr
+        exist.add(id)
+        let o = this.phys.get(id)
+        if (!o) {
+          let g,
+            person,
+            limbs = []
+          if (k === 'body') {
+            let q = s.roster.find((p) => p.id === arr[9]) || { color: '#40505c', hat: 0 }
+            person = outfit(q.color, q.hat, q.role === 'Detective')
+            for (let name of ['leftArm', 'leftLeg', 'rightArm', 'rightLeg']) {
+              let part = person.getObjectByName(name),
+                seg = new T.Group()
+              if (part) {
+                part.removeFromParent()
+                part.rotation.set(-rad, 0, 0)
+                part.position.set(0, 0, -0.33)
+                if (name.endsWith('Leg')) part.scale.y = 0.78
+                seg.add(part)
+              }
+              limbs.push(seg)
+              this.scene.add(seg)
             }
-            limbs.push(seg)
-            this.scene.add(seg)
-          }
-          g = new T.Group()
-          person.rotation.x = -rad
-          person.position.z = person.userData.classic ? 0.93 : 1.064
-          g.add(person)
-          if (arr[11]) {
-            let knife = tool('tactical_knife')
-            knife.rotation.x = Math.PI
-            knife.position.set(0.09, 0.29, -0.19)
-            g.add(knife)
-          }
-        } else g = batchObject(prop(k), 'prop/' + k)
-        o = { g, limbs, person }
-        this.scene.add(g)
-        pose(g, arr, 1, 2)
-        this.phys.set(id, o)
+            g = new T.Group()
+            person.rotation.x = -rad
+            person.position.z = person.userData.classic ? 0.93 : 1.064
+            g.add(person)
+            if (arr[11]) {
+              let knife = tool('tactical_knife')
+              knife.rotation.x = Math.PI
+              knife.position.set(0.09, 0.29, -0.19)
+              g.add(knife)
+            }
+          } else g = batchObject(prop(k), 'prop/' + k)
+          o = { g, limbs, person }
+          this.scene.add(g)
+          pose(g, arr, 1, 2)
+          this.phys.set(id, o)
+        }
+        if (
+          o.arr !== arr &&
+          (!o.arr || o.person || arr.some((v, i) => i >= 2 && i < 9 && v !== o.arr[i]))
+        )
+          o.movingUntil = at + 420
+        o.arr = arr
       }
-      o.arr = arr
+      for (let [id, o] of this.phys)
+        if (!exist.has(id)) {
+          this.scene.remove(o.g, ...o.limbs)
+          o.g.traverse((n) => {
+            n.skeleton?.dispose()
+            if (n.userData.classicTint) n.material.dispose()
+          })
+          this.phys.delete(id)
+        }
     }
-    for (let [id, o] of this.phys)
-      if (!exist.has(id)) {
-        this.scene.remove(o.g, ...o.limbs)
-        this.phys.delete(id)
-      }
-    let items = [
-      ...s.loot.map((l) => ({ ...l, key: 'l' + l.id })),
-      ...s.devices.map((d) => ({
-        ...d,
-        key: 'd' + d.id,
-        item: d.type === 'bomb' ? 'c4_bomb' : 'health_station',
-      })),
-    ]
-    for (let i of items)
-      if (!this.items.has(i.key)) {
-        let g = tool(i.item)
-        if (i.type) g.scale.setScalar(i.type === 'bomb' ? 1.4 : 2.6)
-        else if (g.userData.classic === 'world') g.scale.setScalar(1.35)
-        g.position.set(i.x, i.y + (i.type ? 0.34 : 0.36), i.z)
-        this.items.set(i.key, g)
-        this.scene.add(g)
-      }
-    for (let [id, g] of this.items)
-      if (!items.some((i) => i.key === id)) {
-        this.scene.remove(g)
-        this.items.delete(id)
-      }
+    if (assetsChanged || s.loot !== prev?.loot || s.devices !== prev?.devices) {
+      let items = [
+        ...s.loot.map((l) => ({ ...l, key: 'l' + l.id })),
+        ...s.devices.map((d) => ({
+          ...d,
+          key: 'd' + d.id,
+          item: d.type === 'bomb' ? 'c4_bomb' : 'health_station',
+        })),
+      ]
+      for (let i of items)
+        if (!this.items.has(i.key)) {
+          let g = tool(i.item)
+          if (i.type) g.scale.setScalar(i.type === 'bomb' ? 1.4 : 2.6)
+          else if (g.userData.classic === 'world') g.scale.setScalar(1.35)
+          g.position.set(i.x, i.y + (i.type ? 0.34 : 0.36), i.z)
+          g.userData.restHeight = g.position.y
+          this.items.set(i.key, g)
+          this.scene.add(g)
+        }
+      for (let [id, g] of this.items)
+        if (!items.some((i) => i.key === id)) {
+          this.scene.remove(g)
+          this.items.delete(id)
+        }
+    }
     this.test.material.color.set(s.tested ? (s.tested.red ? 0xff3020 : 0x51ff71) : 0x63d4ff)
   }
   blocked(a, b) {
@@ -962,58 +1122,58 @@ export class View {
     return this.occluded(from, to)
   }
   occluded(from, to, pad = 0.15) {
-    const dir = to.clone().sub(from),
-      length = dir.length() - pad,
-      ray = new T.Ray(from, dir.normalize()),
-      temp = V()
-    return this.terrain.blocks.some(
-      ([b, k]) => !this.s.panels[k] && ray.intersectBox(b, temp) && temp.distanceTo(from) < length,
-    )
+    const ray = this.lineOfSight,
+      hit = this.contact
+    const length = from.distanceTo(to) - pad
+    if (length <= 0) return false
+    ray.origin.copy(from)
+    ray.direction.subVectors(to, from).normalize()
+    for (const [b, k] of this.terrain.blocks)
+      if (!this.s.panels[k] && ray.intersectBox(b, hit) && hit.distanceToSquared(from) < length * length)
+        return true
+    return false
   }
-  event(m) {
+  kickGun(id, quiet) {
+    const amount = kicks[id] || 0.55
+    this.kick = Math.min(1.7, this.kick * 0.68 + amount)
+    this.bounce = Math.min(1.25, this.bounce * 0.48 + amount)
+    this.fired = performance.now()
+    if (!quiet) {
+      this.flash.intensity = 4.3 * amount
+      this.flash.position.copy(this.cam.position)
+    }
+    if (!['tactical_knife', 'crowbar', 'newton_launcher'].includes(id)) this.effects.eject(this.cam)
+    this.hand?.animator?.play('fire', {
+      loop: false,
+      restart: true,
+      duration:
+        id === 'smg'
+          ? 0.13
+          : id === 'tactical_knife'
+            ? 0.52
+            : id === 'sniper'
+              ? 0.97
+              : id === 'shotgun'
+                ? 0.8
+                : 0.34,
+      fade: 0.018,
+    })
+  }
+  event(m, predicted = false) {
     if (!this.scene) return
     if (m.type === 'shot') {
-      let self = m.id === this.me.id
-      if (self || (this.viewMode && this.follow === m.id)) {
-        this.hand?.animator?.play('fire', {
-          loop: false,
-          restart: true,
-          duration: m.weapon === 'smg' ? 0.13 : m.weapon === 'tactical_knife' ? 0.52 : 0.34,
-          fade: 0.025,
-        })
-      }
-      if (self) {
-        this.recoil = 0.083
-        this.flash.intensity = m.quiet ? 0 : 4
-        this.flash.position.copy(this.cam.position)
-      }
-      for (let [point, n, blood] of m.impacts) {
-        let end = V().fromArray(point),
-          start = V().fromArray(m.origin)
-        if (!m.quiet) {
-          let line = new T.Line(
-            new T.BufferGeometry().setFromPoints([start.lerp(end, 0.08), end]),
-            new T.LineBasicMaterial({ color: 0xffd28b, transparent: true, opacity: 0.58 }),
-          )
-          this.effect(line, 0.072)
-        }
+      if (!predicted && (m.id === this.me.id || (this.viewMode && this.follow === m.id)))
+        this.kickGun(m.weapon, m.quiet)
+      const start = V().fromArray(m.origin)
+      for (const [point, n, blood] of m.impacts) {
+        const end = V().fromArray(point)
+        if (!m.quiet) this.effects.trace(start, end)
         if (!n) continue
-        const normal = V().fromArray(n)
-        let d = new T.Mesh(
-          new T.CircleGeometry(blood ? 0.109 : 0.048, 8),
-          new T.MeshBasicMaterial({ color: blood ? 0x9b1a16 : 0x191713, side: T.DoubleSide }),
-        )
-        d.position.copy(end).addScaledVector(normal, 0.009)
-        d.lookAt(d.position.clone().add(normal))
-        this.effect(d, blood ? 0.28 : 9)
-        this.particles(end, blood ? 0xc02019 : 0xffc863, blood ? 7 : 4, 0.035)
+        this.effects.mark(end, V().fromArray(n), blood)
+        this.effects.particles(end, blood ? 0xc02019 : 0xffc863, blood ? 7 : 4, 0.035)
         if (blood) {
-          let decal = new T.Mesh(
-            new T.CircleGeometry(0.21, 8),
-            new T.MeshBasicMaterial({ color: 0x731711, transparent: true, opacity: 0.8 }),
-          )
           let floor = -4
-          for (let [b, k] of this.terrain.blocks)
+          for (const [b, k] of this.terrain.blocks)
             if (
               !this.s.panels[k] &&
               b.max.y < end.y &&
@@ -1023,40 +1183,15 @@ export class View {
               end.z <= b.max.z
             )
               floor = Math.max(floor, b.max.y)
-          decal.position.set(end.x, floor + 0.012, end.z)
-          decal.rotation.x = -rad
-          decal.scale.y = 0.65
-          this.effect(decal, 18)
+          this.effects.pool(end, floor)
         }
       }
-      if (self && !['tactical_knife', 'crowbar'].includes(m.weapon)) {
-        let e = new T.Mesh(
-          new T.CylinderGeometry(0.009, 0.009, 0.037, 7),
-          new T.MeshStandardMaterial({ color: 0xfac965 }),
-        )
-        e.position.copy(this.cam.position).add(V(0.2, -0.13, -0.39).applyQuaternion(this.cam.quaternion))
-        this.effect(e, 0.73, V(1.7, 1.33, -0.38).applyQuaternion(this.cam.quaternion))
-      }
     } else if (['blast', 'glass'].includes(m.effect)) {
-      let p = V().fromArray(m.pos)
-      this.particles(p, m.effect === 'blast' ? 0xff7139 : 0xb7eaff, 33, 0.12)
+      const p = V().fromArray(m.pos)
+      this.effects.particles(p, m.effect === 'blast' ? 0xff7139 : 0xb7eaff, 33, 0.12)
       this.flash.position.copy(p)
       this.flash.intensity = 135
     }
-  }
-  particles(p, c, n, scale) {
-    for (let j = 0; j < n; j++) {
-      let g = new T.Mesh(
-        new T.BoxGeometry(scale, scale * 0.37, scale * 0.61),
-        new T.MeshBasicMaterial({ color: c }),
-      )
-      g.position.copy(p)
-      this.effect(g, 0.57, V(Math.random() * 6 - 3, Math.random() * 5, Math.random() * 6 - 3))
-    }
-  }
-  effect(g, life, v) {
-    this.scene.add(g)
-    this.fx.push({ g, life, v })
   }
   cycle(mode) {
     this.viewMode = mode
@@ -1064,12 +1199,32 @@ export class View {
     this.free.copy(this.cam.position)
   }
   draw(keys, zoom) {
-    let now = performance.now(),
-      t = now / 1000,
-      dt = Math.min(0.09, (now - this.time) / 1000),
-      blend = 1 - Math.exp(-dt * 17)
+    const now = performance.now(),
+      t = now * 0.001,
+      step = Math.max(0.00001, (now - this.time) * 0.001),
+      dt = Math.min(0.09, step),
+      blend = smoothing(17, dt),
+      hud = this.hud,
+      prefs = this.options,
+      motion = prefs.motion ?? 0.8
     this.time = now
     this.tick++
+    if (prefs.adaptive !== false && hud.overlay.hidden && !document.hidden && this.budget.observe(step))
+      this.resize()
+    this.frameCount++
+    if (hud.stats.hidden === !!prefs.stats) hud.stats.hidden = !prefs.stats
+    if (now - this.statTime >= 650) {
+      if (prefs.stats)
+        hud.stats.textContent =
+          Math.round((1000 * this.frameCount) / (now - this.statTime)) +
+          ' FPS   /   ' +
+          (this.me.ping ?? 0) +
+          ' ms   /   ' +
+          Math.round(100 * this.r.getPixelRatio()) +
+          '%'
+      this.statTime = now
+      this.frameCount = 0
+    }
     let s = this.s,
       me = s.me,
       cam = this.cam,
@@ -1078,7 +1233,10 @@ export class View {
       dead = !me.alive,
       a = this.terrain,
       inFeed = this.cameraFeed >= 0,
-      looks = []
+      count = 0
+    const serverTime = s.now + clamp(now - this.received, 0, 80) - 65
+    const renderTime = (this.lastRenderTime = Math.max(this.lastRenderTime, serverTime))
+    const motor = !dead && !inFeed && view.pos ? this.motion.update(now, dt, keys, motion) : null
     if (dead && this.viewMode) {
       let options = s.roster.filter((q) => q.pos && (this.viewMode !== 2 || traitor(q.role)))
       view = options[this.spectate % options.length]
@@ -1095,15 +1253,15 @@ export class View {
       )
       cam.lookAt(0, i === 2 ? -3 : 1, 0)
     } else if (view?.pos && !me.possess) {
-      let eye = V().fromArray(view.pos),
-        yaw = dead ? view.yaw : this.yaw,
-        pitch = dead ? view.pitch : this.pitch
-      eye.y += view.c ? 1 : 1.57
-      eye.x += Math.cos(yaw) * view.lean * 0.24
-      eye.z -= Math.sin(yaw) * view.lean * 0.24
-      if (orig.distanceTo(eye) > 3) orig.copy(eye)
-      else orig.lerp(eye, dead ? blend : 1 - Math.exp(-dt * 39))
-      cam.rotation.set(pitch + this.recoil * 0.39, yaw, -view.lean * 0.105, 'YXZ')
+      const pose = dead ? this.actors.get(view.id).track.read(renderTime) : motor
+      const yaw = dead ? pose.yaw : this.yaw,
+        pitch = dead ? pose.pitch : this.pitch
+      if (dead) orig.fromArray(pose.pos).y += view.c ? 1 : 1.57
+      else orig.set(motor.x, motor.eyeY, motor.z)
+      orig.x += Math.cos(yaw) * pose.lean * 0.24
+      orig.z -= Math.sin(yaw) * pose.lean * 0.24
+      // Camera pitch stays aligned with the authoritative shot direction.
+      cam.rotation.set(pitch, yaw, -pose.lean * 0.085, 'YXZ')
     } else {
       let obj = this.phys.get(me.possess)
       if (obj) this.free.copy(obj.g.position).add(V(0, 1.16, 0))
@@ -1117,60 +1275,111 @@ export class View {
       orig.copy(this.free)
       cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
     }
-    let focus = zoom && ['sniper', 'binoculars'].includes(view?.held)
-    cam.fov = lerp(cam.fov, focus ? 25 : 76, blend)
-    cam.updateProjectionMatrix()
+    const focus = !!(zoom && !dead && !inFeed && zoomable(view.held) && !(me.reload > s.now))
+    const scoped = focus && scope(view.held)
+    this.aim += (+focus - this.aim) * smoothing(19, dt)
+    const speed = motor ? Math.min(7, Math.hypot(motor.vx, motor.vz)) : view?.speed || 0
+    this.walkWeight +=
+      ((view?.airborne ? 0 : Math.min(1, speed / 4.2)) - this.walkWeight) * smoothing(15, dt)
+    this.sprint += (clamp((speed - 4.4) / 2, 0, 1) * (1 - this.aim) - this.sprint) * smoothing(10, dt)
+    this.strafe +=
+      ((motor
+        ? clamp((motor.vx * Math.cos(this.yaw) - motor.vz * Math.sin(this.yaw)) / 4.25, -1, 1)
+        : 0) -
+        this.strafe) *
+      smoothing(13, dt)
+    const base = prefs.fov || 78,
+      target = focus ? (scoped ? 25 : base * 0.78) : base + this.sprint * motion * 3
+    if (Math.abs(cam.fov - target) > 0.005) {
+      cam.fov += (target - cam.fov) * smoothing(19, dt)
+      cam.updateProjectionMatrix()
+    }
+    if (hud.scope.hidden === scoped) hud.scope.hidden = !scoped
+    const noCross = !!(scoped || inFeed)
+    if (hud.cross.hidden !== noCross) hud.cross.hidden = noCross
+    const spread = spreadFor(view?.held, speed, view?.c, focus, view?.airborne)
+    const gap = Math.round(
+      3 +
+        Math.min(24, (spread * innerHeight * 0.5) / Math.tan((cam.fov * Math.PI) / 360)) +
+        this.kick * 7,
+    )
+    if (gap !== this.gap) {
+      hud.cross.style.setProperty('--gap', gap + 'px')
+      this.gap = gap
+    }
     cam.updateMatrixWorld()
+    this.frustum.setFromProjectionMatrix(
+      this.proj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+    )
     this.follow = view?.id || ''
     const dir = cam.getWorldDirection(V())
-    for (let o of this.phys.values()) {
-      pose(o.g, o.arr, blend, 2)
-      o.arr[10]?.forEach((p, i) => pose(o.limbs[i], p, blend))
-      if (o.person?.userData.classic) skinCorpse(o)
+    for (const o of this.phys.values()) {
+      if (!o.movingUntil) continue
+      const weight = now < o.movingUntil ? blend : 1
+      pose(o.g, o.arr, weight, 2)
+      o.arr[10]?.forEach((p, i) => pose(o.limbs[i], p, weight))
+      if (
+        o.person?.userData.classic &&
+        (weight === 1 || orig.distanceToSquared(o.g.position) < 144 || this.tick % 4 === 1)
+      )
+        skinCorpse(o)
+      if (weight === 1) o.movingUntil = 0
     }
     for (let [key, g] of this.items)
       if (key.startsWith('l')) {
         g.rotation.y = t
-        g.position.y += Math.sin(t * 3) * dt * 0.092
+        g.position.y = g.userData.restHeight + Math.sin(t * 3) * 0.031
       }
     let prompt = '',
       best = 0.959,
       nearest = 4.3
     this.hover = null
     const tag = (p, text, color, cls = '') => {
-      const ndc = p.clone().project(cam)
-      if (ndc.z < 1 && ndc.z > 0 && Math.abs(ndc.x) < 1 && Math.abs(ndc.y) < 1)
-        looks.push(
-          '<span class="' +
-            cls +
-            '" style="left:' +
-            (ndc.x + 1) * 50 +
-            '%;top:' +
-            (1 - ndc.y) * 50 +
-            '%;color:' +
-            color +
-            '">' +
-            text +
-            '</span>',
-        )
+      const ndc = p.project(cam)
+      if (ndc.z >= 1 || ndc.z <= 0 || Math.abs(ndc.x) >= 1 || Math.abs(ndc.y) >= 1) return
+      let node = this.tags[count++]
+      if (!node) {
+        node = document.createElement('span')
+        this.tags.push(node)
+        hud.ids.append(node)
+      }
+      if (node.hidden) node.hidden = false
+      if (node.className !== cls) node.className = cls
+      if (node.textContent !== text) node.textContent = text
+      if (node.tint !== color) node.style.color = node.tint = color
+      const x = Math.round((ndc.x + 1) * innerWidth * 0.5),
+        y = Math.round((1 - ndc.y) * innerHeight * 0.5)
+      if (node.x !== x || node.y !== y) {
+        node.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-100%)'
+        node.x = x
+        node.y = y
+      }
     }
-    let flashes = []
-    for (let [id, a] of this.actors) {
-      let q = a.tgt,
-        g = a.g
-      g.visible = id !== view?.id || inFeed
-      g.position.lerp(V().fromArray(q.pos), blend)
-      animate(a, q, t, dt)
+    const flashes = []
+    for (const [id, a] of this.actors) {
+      const q = a.tgt,
+        g = a.g,
+        angles = a.track.read(renderTime)
+      g.position.fromArray(angles.pos)
+      if (q.flash && id !== view?.id) flashes.push(q)
+      this.bound.center.copy(g.position).y += 0.92
+      g.visible = (id !== view?.id || inFeed) && this.frustum.intersectsSphere(this.bound)
+      a.elapsed = Math.min(a.elapsed + dt, 0.12)
       if (!g.visible) continue
-      let head = g.position.clone().add(V(0, q.c ? 1.36 : 2.08, 0)),
-        d = orig.distanceTo(head),
-        body = head.clone().add(V(0, -0.52, 0))
-      let facing = body.clone().sub(orig).normalize().dot(dir),
-        open = !this.occluded(orig, body)
-      a.outline.visible = q.ally && !open
-      if (q.flash) flashes.push(q)
+      const head = g.position.clone().add(V(0, q.c ? 1.36 : 2.08, 0)),
+        d = orig.distanceTo(head)
+      if (d < 15 || a.elapsed >= 0.05) {
+        animate(a, q, t, a.elapsed, angles)
+        a.elapsed = 0
+      }
+      a.outline.visible = false
       if (q.hidden && !dead) continue
-      if (q.ally || dead || (open && (facing > 0.955 || d < 5 || q.voice))) {
+      const body = head.clone().add(V(0, -0.52, 0))
+      const facing = body.clone().sub(orig).normalize().dot(dir)
+      if (!q.ally && !dead && facing <= 0.955 && d >= 5 && !q.voice) continue
+      const open = dead || !this.occluded(orig, body)
+      a.outline.visible = !!q.ally && !open
+      if (q.ally || open) {
         let color = q.ally ? '#ff6558' : roles[q.role]?.[0] || '#fff'
         tag(
           head,
@@ -1190,49 +1399,70 @@ export class View {
       }
     }
     for (let [id, o] of this.phys) {
-      let d = orig.distanceTo(o.g.position),
-        dot = o.g.position.clone().sub(orig).normalize().dot(dir)
-      if (dead && o.arr[1] !== 'body' && d < 9 && dot > best && !this.occluded(orig, o.g.position)) {
+      const d = orig.distanceTo(o.g.position)
+      if (d > (dead ? 9 : view.held === 'binoculars' ? 95 : 4.3)) continue
+      const dot = o.g.position.clone().sub(orig).normalize().dot(dir)
+      if (dead && o.arr[1] !== 'body' && dot > best && !this.occluded(orig, o.g.position)) {
         this.hover = id
         best = dot
         prompt = 'E  /  Possess ' + o.arr[1]
       }
-      if (!dead && dot > 0.91 && d < nearest && !this.occluded(orig, o.g.position)) {
-        nearest = d
-        if (o.arr[1] === 'body') prompt = 'E  /  Search body'
-        else if (view.held === 'magnet') prompt = 'Left click  /  Carry ' + o.arr[1]
+      if (!dead && dot > 0.91 && !this.occluded(orig, o.g.position)) {
+        if (o.arr[1] === 'body' && (d < 3.55 || (view.held === 'binoculars' && dot > 0.9995))) {
+          prompt = 'E  /  Search body'
+          nearest = 0
+        } else if (view.held === 'magnet' && d < nearest) {
+          nearest = d
+          prompt = 'Left click  /  Carry ' + o.arr[1]
+        }
       }
     }
     if (!dead) {
+      let control = '',
+        distance = 3.2
       for (let u of this.map.switches) {
         if (!['door', 'test'].includes(u.type) && !traitor(me.role)) continue
-        let pt = V(u.x, u.y, u.z),
+        const pt = V(u.x, u.y, u.z),
           d = pt.distanceTo(orig)
         if (
-          d < 3.17 &&
-          !this.occluded(orig, pt, 0.27) &&
-          (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
-        )
-          prompt = 'E  /  ' + u.name
+          d < distance &&
+          (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48) &&
+          !this.occluded(orig, pt, u.link ? 0.31 : 0.08)
+        ) {
+          distance = d
+          control = 'E  /  ' + u.name
+        }
         if (d < 13 && ['test', 'trap', 'secret'].includes(u.type) && !this.occluded(orig, pt, 0.29))
           tag(pt.clone().add(V(0, 1, 0)), u.name, u.type === 'test' ? '#7ceaff' : '#ff5749')
       }
-      for (let l of s.loot) {
-        let pt = V(l.x, l.y + 0.48, l.z)
-        if (orig.distanceTo(pt) < 2.68 && !this.occluded(orig, pt))
-          prompt = 'E  /  Take ' + label(l.item)
+      if (!control) {
+        let distance = 2.6
+        for (const l of s.loot) {
+          const d = Math.hypot(view.pos[0] - l.x, view.pos[1] - l.y, view.pos[2] - l.z)
+          if (d < distance && !this.occluded(orig, V(l.x, l.y + 0.4, l.z))) {
+            distance = d
+            control = 'E  /  Take ' + label(l.item)
+          }
+        }
       }
-      for (let b of s.devices) {
-        let pt = V(b.x, b.y + 0.64, b.z),
+      for (const b of s.devices) {
+        const pt = V(b.x, b.y + 0.25, b.z),
           d = orig.distanceTo(pt)
-        if (d < 12 && !this.occluded(orig, pt))
-          tag(
-            pt,
-            b.type === 'bomb' ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's' : 'HEALTH',
-            b.type === 'bomb' ? '#ff6153' : '#77ffab',
-          )
-        if (b.type === 'bomb' && d < 2.9) prompt = 'E  /  Defuse charge'
+        if (d > 12 || this.occluded(orig, pt, 0.08)) continue
+        if (
+          b.type === 'bomb' &&
+          d < 2.9 &&
+          (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
+        )
+          control = 'E  /  Defuse charge'
+        pt.y += 0.39
+        tag(
+          pt,
+          b.type === 'bomb' ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's' : 'HEALTH',
+          b.type === 'bomb' ? '#ff6153' : '#77ffab',
+        )
       }
+      if (nearest && control) prompt = control
       if (me.holding) prompt = 'R  Rotate    ·    LMB  Throw    ·    RMB  Drop'
       for (let loc of me.pulses)
         tag(
@@ -1245,14 +1475,15 @@ export class View {
         )
     } else if (me.possess) prompt = 'E  /  Release     SPACE  /  Haunt'
     if (inFeed) prompt = 'CCTV   ' + (this.cameraFeed + 1) + '   ·   Click  /  Next    ·    E  /  Exit'
-    if (!document.pointerLockElement && !inFeed && $('#overlay').hidden && $('#chat').hidden)
+    if (!document.pointerLockElement && !inFeed && hud.overlay.hidden && hud.chat.hidden)
       prompt = 'Click to take control'
-    $('#prompt').textContent = prompt
-    $('#ids').innerHTML = looks.join('')
+    if (hud.prompt.textContent !== prompt) hud.prompt.textContent = prompt
+    for (let i = count; i < this.tags.length; i++) if (!this.tags[i].hidden) this.tags[i].hidden = true
     this.lamp.visible = !!view?.flash && !inFeed
     this.lamp.position.copy(orig)
     this.lamp.target.position.copy(orig).add(dir)
-    if (this.tick % 6 === 1) {
+    if (now - this.lastBulb > 115) {
+      this.lastBulb = now
       let points = [...this.map.lights].sort(
         (a, b) => orig.distanceToSquared(a) - orig.distanceToSquared(b),
       )
@@ -1264,20 +1495,10 @@ export class View {
     }
     a.specks.position.y = this.map.index === 1 ? -((t * 2) % 9) : Math.sin(t * 0.5) * 0.6
     this.flash.intensity *= Math.exp(-dt * 16)
-    for (let i = this.fx.length - 1; i >= 0; i--) {
-      let f = this.fx[i]
-      f.life -= dt
-      if (f.v) {
-        f.v.y -= dt * 14
-        f.g.position.addScaledVector(f.v, dt)
-        f.g.rotation.x += dt * 14
-      }
-      if (f.life <= 0 || this.fx.length > 170) {
-        this.scene.remove(f.g)
-        f.g.material.dispose()
-        f.g.geometry.dispose()
-        this.fx.splice(i, 1)
-      }
+    this.effects.update(dt)
+    if (this.quality !== 'Performance' && now - this.lastSun >= (this.quality === 'Ultra' ? 33 : 100)) {
+      a.sun.shadow.needsUpdate = true
+      this.lastSun = now
     }
     let gas =
       s.settings.map === 1 &&
@@ -1303,41 +1524,72 @@ export class View {
         this.r.render(this.scene, cam)
       }
     } else this.r.render(this.scene, cam)
-    this.recoil *= Math.exp(-dt * 13)
-    if (!inFeed && view?.pos && !focus) {
+    if (!inFeed && view?.pos && !scoped) {
       if (view.held !== this.current || !this.hand) {
-        this.hand?.animator?.dispose()
-        if (this.hand) this.overlayScene.remove(this.hand)
+        this.hand?.removeFromParent()
         this.current = view.held
-        this.hand = equip(this.overlayScene, this.current, true)
+        let hand = this.handCache.get(view.held)
+        if (hand) {
+          this.overlayScene.add(hand)
+          hand.animator?.play('draw', { loop: false, restart: true, duration: 0.28, fade: 0.025 })
+        } else {
+          hand = equip(this.overlayScene, view.held, true)
+          this.handCache.set(view.held, hand)
+        }
+        this.hand = hand
+        this.equipAt = now
       }
-      this.sway += dt * (view.speed > 5 ? 14 : 9)
-      let bob = view.speed > 0 ? 0.012 : 0.002,
-        anim = me.reload > s.now || me.warp > s.now
-      if (this.hand.animator) {
-        const a = this.hand.animator
-        if (me.reload > s.now && view.id === this.me.id && a.name !== 'reload' && a.has('reload'))
+      this.sway += dt * (8.8 + this.sprint * 4.4) * (0.32 + 0.68 * this.walkWeight)
+      const focus = this.aim,
+        amplitude = motion * (1 - focus * 0.83)
+      const bob = (0.001 + 0.0065 * this.walkWeight + 0.004 * this.sprint) * amplitude
+      const dx = Math.sin(this.sway) * bob - (this.pullX * 0.042 + this.strafe * 0.011) * amplitude
+      const dy =
+        (Math.cos(this.sway * 2) - 0.4) * bob * 0.68 +
+        (0.0017 * Math.sin(t * 2.6) +
+          this.pullY * 0.041 -
+          (motor?.land || 0) * 0.046 -
+          this.sprint * 0.029) *
+          amplitude
+      const roll = (-this.strafe * 0.05 - this.sprint * 0.13 - this.pullX * 0.12) * amplitude
+      const reload = me.reload > s.now && view.id === this.me.id
+      const a = this.hand.animator,
+        recoil = this.kick * (0.48 + 0.52 * motion) * (1 - 0.45 * focus)
+      if (a) {
+        if (reload && a.name !== 'reload' && a.has('reload'))
           a.play('reload', { loop: false, duration: (me.reload - s.now) / 1000, fade: 0.05 })
-        else if (a.name !== 'idle' && !a.playing && !(me.reload > s.now && a.name === 'reload'))
-          a.play('idle')
+        else if (a.name !== 'idle' && !a.playing && !(reload && a.name === 'reload')) a.play('idle')
         a.update(dt)
         this.hand.position.set(
-          0.035 + Math.sin(this.sway) * bob,
-          0.022 + Math.sin(this.sway * 2) * bob,
-          -0.12 + this.recoil * 0.45,
+          0.035 - 0.133 * focus + dx,
+          0.022 + 0.03 * focus + dy,
+          -0.12 + 0.022 * focus + 0.032 * recoil,
         )
-        this.hand.rotation.set(this.recoil * 0.32, 0, 0)
+        this.hand.rotation.set(0.048 * recoil - 0.017 * this.bounce * motion, 0, roll)
       } else {
+        const swing = ['crowbar', 'tactical_knife'].includes(view.held)
+          ? Math.sin(Math.PI * clamp((now - this.fired) / 270, 0, 1))
+          : 0
+        const lower =
+          reload || me.warp > s.now ? 1 : Math.max(0, 1 - (now - this.equipAt) / 170) * motion
         this.hand.position.set(
-          0.212 + Math.sin(this.sway) * bob,
-          -0.218 + Math.sin(this.sway * 2) * bob + this.recoil * 0.2 - (anim ? 0.105 : 0),
-          -0.445 + this.recoil,
+          0.212 - 0.158 * focus + dx - 0.16 * swing,
+          -0.218 + 0.086 * focus + dy + 0.021 * recoil - 0.105 * lower,
+          -0.445 + 0.074 * recoil - 0.092 * swing,
         )
-        this.hand.rotation.set(0.029 + this.recoil * 1.9, 0.097, anim ? -0.76 : -0.052)
+        this.hand.rotation.set(
+          0.029 + recoil * 0.157 - swing * 0.6,
+          0.097 * (1 - focus) + swing * 0.42,
+          roll - 0.052 - 0.68 * lower,
+        )
       }
       this.r.autoClear = false
       this.r.clearDepth()
       this.r.render(this.overlayScene, this.handCam)
     }
+    this.kick *= Math.exp(-16 * dt)
+    this.bounce *= Math.exp(-8.5 * dt)
+    this.pullX *= Math.exp(-13 * dt)
+    this.pullY *= Math.exp(-13 * dt)
   }
 }

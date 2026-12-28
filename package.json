@@ -1,6 +1,6 @@
 {
   "name": "false-signal",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,7 +13,10 @@
     "assets": "node scripts/bake.js",
     "test:voice": "node test/voice.mjs",
     "materials": "node scripts/materials.js",
-    "format": "prettier --write server.js src/*.js public/*.js public/*.css public/*.html scripts/*.js test/*.js test/*.mjs"
+    "format": "prettier --write server.js src/*.js public/*.js public/*.css public/*.html scripts/*.js test/*.js test/*.mjs",
+    "benchmark": "node scripts/benchmark.js",
+    "optimize": "node scripts/optimize.js",
+    "test:play": "node test/play.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.18.0",

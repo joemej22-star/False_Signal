@@ -152,3 +152,52 @@ test('Render external origin can upgrade through a rewritten Host without accept
   await once(rejected, 'error')
   assert.notEqual(rejected.readyState, WS.OPEN)
 })
+
+test('WebP, PNG and compressed GLB variants have distinct validators and revalidate correctly', async (t) => {
+  const { address } = await local(t)
+  const url = 'http://' + address + '/assets/'
+  const img = url + 'textures/cobblestone_albedo.png'
+  const png = await fetch(img, { headers: { accept: 'image/png' } })
+  assert.equal(png.headers.get('content-type'), 'image/png')
+  const size = (await png.arrayBuffer()).byteLength
+  const webp = await fetch(img, { headers: { accept: 'image/webp,image/*' } })
+  assert.equal(webp.headers.get('content-type'), 'image/webp')
+  assert.equal(webp.headers.get('vary'), 'Accept')
+  assert.ok((await webp.arrayBuffer()).byteLength < size)
+  const etag = webp.headers.get('etag')
+  assert.notEqual(etag, png.headers.get('etag'))
+  const cached = await fetch(img, { headers: { accept: 'image/webp', 'if-none-match': etag } })
+  assert.equal(cached.status, 304)
+  const model = url + 'classic/pistol_view.glb'
+  const zipped = await fetch(model, { headers: { 'accept-encoding': 'gzip' } })
+  assert.equal(zipped.headers.get('content-encoding'), 'gzip')
+  const clean = await fetch(model, { headers: { 'accept-encoding': 'identity' } })
+  assert.equal(clean.headers.get('content-encoding'), null)
+  assert.notEqual(clean.headers.get('etag'), zipped.headers.get('etag'))
+  const raw = Buffer.from(await clean.arrayBuffer())
+  assert.deepEqual(Buffer.from(await zipped.arrayBuffer()), raw)
+  assert.ok(raw.length > Number(zipped.headers.get('content-length')))
+})
+
+test('Compact sockets can recover from a missing frame without changing legacy clients', async (t) => {
+  const { address, rooms } = await local(t)
+  const [host, guest] = await Promise.all([open(address), open(address)])
+  host.send({ type: 'create', name: 'Host', frames: 1 })
+  const h = await host.next('joined')
+  guest.send({ type: 'join', name: 'Guest', code: h.code })
+  await guest.next('joined')
+  host.send({ type: 'start' })
+  const first = await host.next((s) => s.type === 'state' && s.phase === 'prep')
+  const next = await host.next('delta')
+  assert.equal(next.base, first.seq)
+  assert.equal(rooms.get(h.code).host, h.id)
+  host.send({ type: 'resync' })
+  const full = await host.next((s) => s.type === 'state' && s.phase === 'prep' && s.seq > next.seq)
+  assert.ok(full.seq - next.seq < 20)
+  assert.ok(full.me.motion)
+  await guest.next((s) => s.type === 'state' && s.phase === 'prep' && s.seq > full.seq)
+  assert.equal(
+    guest.queue.some((s) => s.type === 'delta'),
+    false,
+  )
+})

@@ -1,4 +1,6 @@
 import http from 'node:http'
+import { gzip } from 'node:zlib'
+import { promisify } from 'node:util'
 import https from 'node:https'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -6,13 +8,32 @@ import fs from 'node:fs'
 import { randomInt } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { Room } from './src/round.js'
+import { encodeFrame } from './public/frames.js'
 const root = path.dirname(fileURLToPath(import.meta.url))
 const mounts = {
   '/three/': 'node_modules/three/',
   '/fonts/': 'node_modules/@fontsource/',
   '/': 'public/',
 }
+const compressed = new Map()
+const pack = promisify(gzip)
+// Keep one promise per requested asset, shared by simultaneous lobby joins.
+async function encoded(file, tag) {
+  let cached = compressed.get(file)
+  if (cached?.tag !== tag) {
+    if (compressed.size >= 96) compressed.delete(compressed.keys().next().value)
+    cached = { tag, data: fs.promises.readFile(file).then((data) => pack(data, { level: 4 })) }
+    compressed.set(file, cached)
+  }
+  try {
+    return await cached.data
+  } catch (err) {
+    compressed.delete(file)
+    throw err
+  }
+}
 const types = {
+  '.webp': 'image/webp',
   '.js': 'text/javascript',
   '.html': 'text/html',
   '.css': 'text/css',
@@ -65,18 +86,47 @@ export function createServer(tls = null) {
       file = path.resolve(dir, url.slice(mount.length)),
       type = types[path.extname(file)]
     if (!file.startsWith(dir + path.sep) || !type) return fail()
-    fs.stat(file, (err, stat) => {
-      if (err || !stat.isFile()) return fail()
-      res.writeHead(200, {
-        'Content-Type': type,
-        'Content-Length': stat.size,
-        'Cache-Control': /\.(glb|png|woff2|wav)$/.test(file) ? 'public,max-age=86400' : 'no-cache',
-      })
+    async function streamAsset() {
+      let real = file,
+        mime = type
+      let stat = await fs.promises.stat(file)
+      if (!stat.isFile()) return fail()
+      if (type === 'image/png') {
+        res.setHeader('Vary', 'Accept')
+        if (req.headers.accept?.includes('image/webp')) {
+          const alt = file.slice(0, -4) + '.webp'
+          const info = await fs.promises.stat(alt).catch(() => null)
+          if (info?.isFile() && info.mtimeMs >= stat.mtimeMs) {
+            real = alt
+            mime = 'image/webp'
+            stat = info
+          }
+        }
+      }
+      const canPack = stat.size > 2048 && /\.(glb|js|css|html)$/.test(real)
+      if (canPack) res.setHeader('Vary', 'Accept-Encoding')
+      const gz = canPack && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding'] || '')
+      const tag = 'W/"' + stat.size + '-' + Math.floor(stat.mtimeMs) + '-' + (gz ? 'gzip' : mime) + '"'
+      res.setHeader('ETag', tag)
+      res.setHeader(
+        'Cache-Control',
+        /\.(glb|webp|png|woff2|wav)$/.test(real) ? 'public,max-age=86400' : 'no-cache',
+      )
+      if (req.headers['if-none-match'] === tag) {
+        res.writeHead(304)
+        return res.end()
+      }
+      const body = gz ? await encoded(real, tag) : null
+      if (res.destroyed) return
+      if (body) res.setHeader('Content-Encoding', 'gzip')
+      res.writeHead(200, { 'Content-Type': mime, 'Content-Length': body?.length ?? stat.size })
       if (req.method === 'HEAD') return res.end()
-      fs.createReadStream(file)
-        .on('error', () => res.destroy())
-        .pipe(res)
-    })
+      if (body) return res.end(body)
+      const stream = fs.createReadStream(real)
+      res.on('close', () => stream.destroy())
+      stream.on('error', () => res.destroy()).pipe(res)
+    }
+    streamAsset().catch(() => (res.headersSent ? res.destroy() : fail()))
   }
   const server = tls ? https.createServer(tls, serve) : http.createServer(serve)
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32768, perMessageDeflate: false })
@@ -156,9 +206,14 @@ export function createServer(tls = null) {
           if (!found) throw Error('Room not found. Check the five-character code.')
           p = found.add(data)
           p.socket = ws
+          p.compact = data.frames === 1
           room = found
           found.fill()
           send(p, { type: 'joined', code: id, id: p.id, iceServers })
+          return
+        }
+        if (data.type === 'resync') {
+          p.sentFrame = null
           return
         }
         if (data.type === 'signal') {
@@ -187,9 +242,20 @@ export function createServer(tls = null) {
     for (let room of rooms.values())
       try {
         room.step(Date.now())
-        if (room.phase === 'lobby' && room.seq % 4) continue
+        if ((room.phase === 'lobby' || room.phase === 'post') && room.seq % 4) continue
         let base = room.frame()
-        for (let p of room.humans) send(p, room.snapshot(p, base))
+        for (let p of room.humans) {
+          const ws = p.socket
+          if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 96 * 1024) continue
+          const frame = room.snapshot(p, base)
+          if (!p.compact) {
+            send(p, frame)
+            continue
+          }
+          const packet = encodeFrame(p.sentFrame, frame)
+          send(p, packet)
+          p.sentFrame = frame
+        }
       } catch (e) {
         console.error(e)
         room.broadcast({ type: 'error', text: 'Round stopped. Returning to lobby.' })

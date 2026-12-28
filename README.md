@@ -1,6 +1,22 @@
-# False Signal
+# False Signal 0.11.0
 
 An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All three maps, the GLBs, the material maps and the interface art ship with the game.
+
+## Handling and performance
+
+The mouse turns the camera immediately. WASD starts moving the view before the next server snapshot, with short acceleration, quicker braking and limited air steering. Quick Space taps survive a key release between simulation ticks. Press again to jump after landing. You can still jump for two simulation ticks after leaving a ledge.
+
+Hold the right mouse button with a firearm to narrow your field of view and tighten the spread. Aiming cancels sprint. The reticle expands with movement and firing. A sniper or binoculars brings up the scope. The magneto-stick and teleporter keep their alternate actions. Shot sound, weapon kick and shell ejection play locally on trigger pull. Impacts, hit markers, ammo, damage and collisions come from the server. An amber hit marker indicates a headshot. A click up to 75 ms early can wait for the current weapon’s cooldown.
+
+Open **Settings** from the main screen or press **Esc** in a match and choose **Settings & voice**. Mouse speed, aim speed, raw input, field of view, weapon motion and graphics options persist in this browser. Raw input is on by default and requests unaccelerated movement where supported. Start with **Balanced** and **Adaptive resolution** enabled. For lower-powered laptops, try **Performance**. Press **F3** to see frame rate, ping and the 3D buffer scale relative to the browser viewport. The interface stays sharp when the scene scales down. Turn off adaptive resolution for a fixed scale within the selected preset.
+
+| Preset | Rendering |
+| --- | --- |
+| Performance | 75% base scale, albedo textures, no shadow maps |
+| Balanced | Up to 100% base scale, PBR materials and 1024-pixel sunlight shadows |
+| Ultra | Up to 150% base scale on high-density screens, 2048-pixel sunlight shadows, ambient occlusion and bloom |
+
+For the best results after updating an existing service, refresh the page before joining a new room. The server also accepts clients using the older full-snapshot protocol.
 
 ## Deploy on Render (recommended for playing with friends)
 
@@ -83,7 +99,7 @@ The HTTPS tunnel carries the web page, game and signaling traffic. Voice uses se
 | 0, 1, 2 | Magneto-stick, crowbar, pistol |
 | 3–9 or mouse wheel | Other equipment. The wheel also reaches the remaining slots |
 | Left mouse | Fire or use selected equipment. Hold for the SMG |
-| Right mouse | Zoom with a sniper or binoculars, mark a teleport point, or release a carried prop |
+| Right mouse | Aim with a firearm, use the sniper or binocular scope, mark a teleport point or release a carried prop |
 | R | Reload, or hold to rotate a carried prop |
 | C | Role shop. Each purchase costs one credit |
 | T, V | Hold to talk, hold for traitor radio |
@@ -91,6 +107,7 @@ The HTTPS tunnel carries the web page, game and signaling traffic. Voice uses se
 | Enter | Type a message. Enter sends it and Esc cancels |
 | Tab | Toggle the roster, individual volumes and mutes |
 | G | Play a taunt during the five seconds after a kill |
+| F3 | Show or hide FPS, ping and rendering scale |
 | Esc | Match menu. The server keeps running |
 
 **Magneto-stick.** Aim at a nearby crate, barrel, chair or corpse. Left-click to grab, hold R to rotate, left-click to throw or right-click to release. Props collide with players and map geometry.
@@ -157,6 +174,9 @@ Random mutators select Low Gravity, Sudden Death, Fog of War, Pistols & Knives O
 | src/round.js | Role assignment, bots, interactions, inventory, damage, private snapshots and results |
 | src/world.js | Rapier capsule movement, triangle colliders, rigid bodies, joints and rays |
 | public/maps.js and public/rules.js | Shared map descriptions, costs, role names and settings |
+| public/handling.js | Shared acceleration and spread, camera prediction, remote pose interpolation and resolution scaling |
+| public/frames.js | Per-player state differences and full-frame recovery |
+| public/effects.js | Reusable tracer, impact, casing and decal buffers |
 | public/view.js and public/models.js | WebGL 2 graphics, interpolation, GLB loading, procedural geometry and effects |
 | public/audio.js | Microphone, per-peer routing, occlusion, supplied WAV shots and reloads, synthesized fallback effects and ambience |
 | public/classic-assets.js | Textured and skinned GLB loading, independent animation mixers and fallback handling |
@@ -204,11 +224,15 @@ npm run materials
 
 The first command recreates missing GLBs. The second rebuilds all PBR maps and skies. Keep custom textures backed up before rebuilding. The prebuilt assets are included, so both commands are optional.
 
+Optional WebP versions of large PNGs are included. The server selects them for compatible browsers. After replacing PNGs, run `npm run optimize` from the project root to refresh the alternate files. This offline step uses ImageMagick 7 with WebP support. The shipped game needs no image conversion tool at runtime.
+
 ## Verification and release boundaries
 
 Run `npm test` for the Node tests. Run `npm run test:voice` with Chrome installed, or set `CHROME_PATH` to a compatible Chromium executable. The browser test uses a synthesized tone, two browser pages and a local room. It checks receipt and silence after push-to-talk is released.
 
-Use Performance for slower GPUs. Balanced enables shadows. Ultra adds SSAO and bloom. The browser client targets desktop WebGL 2. The first game loads several high-resolution material maps.
+Run `npm run test:play` with the same Chrome setup to exercise the desktop WebGL 2 client on all three maps. It checks the settings screen, movement, scoped aiming, one recoil event for one shot, reload, spectating, preset changes and round cleanup. The browser tests use development dependencies.
+
+Run `npm run benchmark` to replay six seconds of deterministic preparation movement with 16 players on Blackwood Manor. It compares each recipient’s reconstructed state with the full JSON snapshot for all 1,920 deliveries. It reports uncompressed JSON payload sizes. WebSocket framing, voice, transport overhead and gameplay events are excluded. During play the server simulates and syncs at 20 Hz, sends recipients only changed state between full refreshes and falls back to a fresh snapshot after a missing baseline. Lobby and results updates run at 5 Hz.
 
 This release is intended for private playtesting. Rooms and karma live in memory. A server restart clears them. Leaving a running round forfeits that player slot until the next lobby. The host migrates to the next human when necessary. One process owns a room for its lifetime. Player movement, shot damage, purchases, traps and win conditions run on the server, while rendering snapshots include world transforms. A modified client could inspect these or ignore local audio rules. Public competitive hosting still needs stronger information filtering, abuse controls, access management, capacity testing and operational monitoring.
 

@@ -54,6 +54,7 @@ export class Comms {
       this.data = new Float32Array(512)
       this.mic.connect(this.an)
       this.timer = setInterval(() => this.route(), 45)
+      this.noises = new Map()
       this.samples = new Map()
       this.loadSamples()
     }
@@ -165,7 +166,7 @@ export class Comms {
   footsteps(s, cam) {
     if (!this.enabled || !this.steps) return
     for (let q of s.roster) {
-      if (!q.pos || !q.speed || q.c || s.now < (this.steps.get(q.id) || 0)) continue
+      if (!q.pos || q.speed < 0.65 || q.airborne || q.c || s.now < (this.steps.get(q.id) || 0)) continue
       const d = Math.hypot(cam.x - q.pos[0], cam.y - q.pos[1] - 1.3, cam.z - q.pos[2])
       if (d > 12) continue
       let v = (q.id === s.me.id ? 0.055 : 0.12) / (1 + d * 0.35)
@@ -192,9 +193,13 @@ export class Comms {
   noise(duration, volume, hz) {
     let c = this.ctx
     if (!c || !this.enabled) return
-    let buffer = c.createBuffer(1, Math.floor(duration * c.sampleRate), c.sampleRate),
-      a = buffer.getChannelData(0)
-    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * (1 - i / a.length) ** 3
+    let buffer = this.noises.get(duration)
+    if (!buffer) {
+      buffer = c.createBuffer(1, Math.floor(duration * c.sampleRate), c.sampleRate)
+      const a = buffer.getChannelData(0)
+      for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * (1 - i / a.length) ** 3
+      this.noises.set(duration, buffer)
+    }
     let src = c.createBufferSource(),
       filter = c.createBiquadFilter(),
       g = c.createGain()
@@ -451,7 +456,9 @@ export class Comms {
       p.radio = remoteRadio
       let audible = same && other.voice && (!remoteRadio || me.radio?.includes(id)),
         distance = 0
-      if (!global && self?.pos && other.pos) {
+      if (!audible && p.listening === false) continue
+      p.listening = !!audible
+      if (audible && !global && self?.pos && other.pos) {
         let [x, y, z] = other.pos.map((v, i) => v - self.pos[i]),
           yaw = self.yaw
         distance = Math.hypot(x, y, z)

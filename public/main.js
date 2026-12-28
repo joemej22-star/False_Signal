@@ -1,3 +1,5 @@
+import { decodeFrame } from './frames.js'
+import { scope, zoomable, isCursorWarp } from './handling.js'
 import { icon } from './icons.js'
 import { Comms } from './audio.js'
 import {
@@ -72,6 +74,7 @@ const controlRows = [
   ['Free flight / follow / traitor view', '1 · 2 · 3'],
   ['Cycle target / possess prop', 'Click · E'],
   ['Haunt / release', 'Space · E'],
+  ['Performance display', 'F3'],
   ['Pause menu', 'Esc'],
 ]
 const controls = () =>
@@ -115,6 +118,12 @@ let profile = {
   emote: 0,
   quality: 'Balanced',
   sens: 1,
+  aimSens: 0.72,
+  rawMouse: true,
+  fov: 78,
+  adaptive: true,
+  motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.8,
+  stats: false,
   threshold: 0.04,
   sound: true,
   open: false,
@@ -162,10 +171,19 @@ let ws,
   revealTimer,
   deviceList = [],
   chatTimer = 0,
-  lastFire = 0,
+  nextShot = 0,
+  shotId = 0,
+  inputId = 0,
+  pendingSlot = -1,
+  pendingAt = 0,
+  tapTimer,
+  lastYaw = 0,
+  lastPitch = 0,
+  resyncing = false,
   lastTick = 0,
   lastHp = 0,
   renderFailed = false
+const predictedShots = new Map()
 const canvas = $('#game'),
   audio = new Comms(send, note)
 audio.open = profile.open
@@ -213,8 +231,13 @@ function connect() {
       stopPreview?.()
       loadAssets().catch(() => {})
       rosterHash = controlsHash = ''
-    } else if (m.type === 'state') update(m)
-    else if (m.type === 'signal') audio.signal(m)
+    } else if (m.type === 'state' || m.type === 'delta') {
+      const next = decodeFrame(state, m)
+      if (next) {
+        resyncing = false
+        update(next)
+      } else if (!resyncing) resyncing = send({ type: 'resync' })
+    } else if (m.type === 'signal') audio.signal(m)
     else if (m.type === 'left') reset()
     else if (m.type === 'toast' || m.type === 'error') {
       waiting = false
@@ -231,15 +254,27 @@ function connect() {
       q.animate([{ opacity: 1 }, { opacity: 0 }], 550)
     } else if (m.type === 'hit') {
       audio.cue('hit')
-      $('#hit').animate([{ opacity: 1 }, { opacity: 0 }], 240)
+      const hit = $('#hit')
+      hit.style.color = m.headshot ? '#ffbf6f' : '#fff'
+      hit.animate(
+        [
+          { opacity: 1, scale: m.headshot ? 1.36 : 1.1 },
+          { opacity: 0, scale: 0.88 },
+        ],
+        { duration: 220, easing: 'ease-out' },
+      )
     } else if ((m.type === 'shot' || m.type === 'fx') && view && inGame) {
-      let v = view.cam.position,
-        p = m.origin || m.pos
-      const d = Math.hypot(p[0] - v.x, p[1] - v.y, p[2] - v.z)
-      const local = view.cam.worldToLocal(v.clone().fromArray(p))
-      local.blocked = d > 3 && view.occluded(v, v.clone().fromArray(p))
-      audio.cue(m.weapon || m.effect, d, m.id === state.me.id ? null : local)
-      view.event(m)
+      const own = m.id === state.me.id,
+        predicted = own && m.type === 'shot' && predictedShots.delete(m.shot)
+      if (!predicted) {
+        const v = view.cam.position,
+          p = m.origin || m.pos
+        const d = Math.hypot(p[0] - v.x, p[1] - v.y, p[2] - v.z)
+        const local = view.cam.worldToLocal(v.clone().fromArray(p))
+        local.blocked = d > 3 && view.occluded(v, v.clone().fromArray(p))
+        audio.cue(m.weapon || m.effect, d, own ? null : local)
+      }
+      view.event(m, predicted)
     }
   }
 }
@@ -270,7 +305,18 @@ function connectRoom(type) {
       .slice(0, 18) || randomName()
   $('#name').value = profile.name
   save()
-  if (!send({ type, code, ...profile })) return note('Waiting for the server. Try again in a moment.')
+  if (
+    !send({
+      type,
+      code,
+      name: profile.name,
+      hat: profile.hat,
+      color: profile.color,
+      emote: profile.emote,
+      frames: 1,
+    })
+  )
+    return note('Waiting for the server. Try again in a moment.')
   waiting = true
   audio.init()
 }
@@ -361,7 +407,10 @@ function manual(tab) {
 function release() {
   firing = zoom = false
   held = {}
+  clearTimeout(tapTimer)
   audio.keys = {}
+  audio.route()
+  if (inGame && state) transmit()
 }
 function modal(id, title, body, wide = false, locked = false) {
   dialog = id
@@ -426,12 +475,29 @@ function micControls() {
     '<p class="sm">Hold T to speak. Hold V for traitor radio. Browser voice is peer-to-peer. Use private rooms with people you trust.</p></div>'
   )
 }
+function readout(id) {
+  if (id === 'fov') return profile[id] + '°'
+  if (id === 'sens') return profile[id].toFixed(2) + '×'
+  return Math.round(profile[id] * 100) + '%'
+}
 function settings() {
+  const bar = (name, id, min, max, step) =>
+    row(
+      name + ' <output id="read-' + id + '">' + readout(id) + '</output>',
+      slider(id, profile[id], min, max, step),
+    )
+  const match = state && state.phase !== 'lobby'
   modal(
     'settings',
     'Settings',
-    row('Sound', check('sound', profile.sound)) +
-      row('Mouse sensitivity', slider('sens', profile.sens, 0.2, 3, 0.05)) +
+    '<div class="split tuning"><div class="col"><h4>Handling</h4>' +
+      bar('Mouse speed', 'sens', 0.2, 3, 0.05) +
+      bar('Aim speed', 'aimSens', 0.2, 1, 0.01) +
+      bar('Field of view', 'fov', 65, 100, 1) +
+      bar('Weapon motion', 'motion', 0, 1, 0.05) +
+      row('Raw mouse input', check('rawMouse', profile.rawMouse)) +
+      '<p class="sm">Hold right click to aim. Raw input bypasses mouse acceleration where supported.</p></div>' +
+      '<div class="col"><h4>Display & sound</h4>' +
       row(
         'Graphics',
         '<select id="quality">' +
@@ -440,9 +506,13 @@ function settings() {
             .join('') +
           '</select>',
       ) +
-      '<p class="sm">Ultra adds ambient occlusion and bloom.</p>' +
-      (state && state.phase !== 'lobby' ? '<hr>' + micControls() : '') +
+      row('Adaptive resolution', check('adaptive', profile.adaptive)) +
+      row('Performance display · F3', check('statsToggle', profile.stats)) +
+      row('Sound', check('sound', profile.sound)) +
+      '<p class="sm">Adaptive resolution adjusts 3D detail as frame rate changes. Ultra adds ambient occlusion and bloom.</p></div></div>' +
+      (match ? '<hr>' + micControls() : '') +
       action('close', 'Done', 'primary'),
+    true,
   )
 }
 function roster(p, score = false) {
@@ -568,6 +638,14 @@ function lobby() {
 }
 function startPlay(s) {
   roomMode = 'playing'
+  hidden('#backdrop', true)
+  predictedShots.clear()
+  pendingSlot = -1
+  nextShot = 0
+  writes.clear()
+  lastInventory = ''
+  lastReload = 0
+  hidden('#reload', true)
   hidden('#lobby', true)
   $('#lobby').replaceChildren()
   hidden('#menu', true)
@@ -577,8 +655,8 @@ function startPlay(s) {
   release()
   $('#reveal').innerHTML = ''
   try {
-    view ??= new View(canvas)
-    view.begin(s, profile.quality)
+    view ??= new View(canvas, profile.quality)
+    view.begin(s, profile.quality, profile)
     audio.ambience(s.settings.map)
     inGame = true
   } catch (e) {
@@ -602,6 +680,7 @@ function stopPlay() {
   if (document.pointerLockElement) document.exitPointerLock()
   audio.stopAmbience()
   view?.disposeWorld()
+  hidden('#backdrop', false)
   hidden('#game', true)
   hidden('#hud', true)
   hidden('#chat', true)
@@ -611,7 +690,7 @@ function stopPlay() {
 function update(s) {
   let last = state
   state = s
-  hidden('#menu', true)
+  if (!last) hidden('#menu', true)
   if (s.phase === 'lobby') {
     if (inGame || renderFailed) stopPlay()
     hidden('#lobby', false)
@@ -620,6 +699,11 @@ function update(s) {
     if (!inGame && !renderFailed) startPlay(s)
     else if (inGame) view.sync(s)
     if (!inGame) return
+    if (pendingSlot === s.me.slot || performance.now() - pendingAt > 450) pendingSlot = -1
+    if (s.me.slot !== last?.me?.slot || s.me.inv[s.me.slot] !== last?.me?.inv?.[last?.me?.slot]) {
+      zoom = firing = false
+      clearTimeout(tapTimer)
+    }
     if (s.phase === 'post') {
       if (last?.phase !== 'post') {
         view.draw(keys(), false)
@@ -630,6 +714,8 @@ function update(s) {
     } else {
       if (s.me.role && s.me.role !== last?.me?.role && s.me.alive) reveal(s.me.role)
       if (!s.me.alive && last?.me?.alive) {
+        predictedShots.clear()
+        nextShot = 0
         release()
         close(false)
         $('#reveal').innerHTML = ''
@@ -649,62 +735,110 @@ function reveal(role) {
   audio.cue('reveal')
   let el = $('#reveal')
   el.style.color = color
-  el.innerHTML = img(role) + '<h2>' + role + '</h2><p>' + desc + '</p>'
+  el.innerHTML = img(role) + '<div><h2>' + role + '</h2><p>' + desc + '</p></div>'
   clearTimeout(revealTimer)
-  revealTimer = setTimeout(() => (el.innerHTML = ''), 4200)
+  revealTimer = setTimeout(() => (el.innerHTML = ''), 3450)
+}
+const writes = new Map()
+let lastInventory = '',
+  lastReload = 0
+function write(id, value, html = false) {
+  if (writes.get(id) === value) return
+  writes.set(id, value)
+  document.getElementById(id)[html ? 'innerHTML' : 'textContent'] = value
 }
 function hud(s) {
-  let p = s.me,
+  const p = s.me,
     id = p.inv[p.slot],
     r = p.role
-  $('#timer').textContent =
-    (s.phase === 'prep' ? 'PREP   ' : '') + fmt(Math.max(0, Math.ceil((s.end - s.now) / 1000)))
-  $('#objective').textContent = s.tested
-    ? 'TEST · ' + s.tested.name + '  /  ' + (s.tested.red ? 'RED' : 'GREEN')
-    : s.trap
-      ? 'TRAP ACTIVE'
-      : p.boom
-        ? 'BLAST IMMINENT'
-        : p.warp
-          ? 'WARP CHARGING'
-          : s.mod || (s.phase === 'prep' ? 'Scavenge weapons · E to pick up' : '')
-  $('#identity').style.color = p.alive && r ? roles[r][0] : '#f5f8fc'
-  $('#identity').innerHTML =
+  write(
+    'timer',
+    (s.phase === 'prep' ? 'PREP   ' : '') + fmt(Math.max(0, Math.ceil((s.end - s.now) / 1000))),
+  )
+  write(
+    'objective',
+    s.tested
+      ? 'TEST · ' + s.tested.name + '  /  ' + (s.tested.red ? 'RED' : 'GREEN')
+      : s.trap
+        ? 'TRAP ACTIVE'
+        : p.boom
+          ? 'BLAST IMMINENT'
+          : p.warp
+            ? 'WARP CHARGING'
+            : s.mod || (s.phase === 'prep' ? 'Scavenge weapons · E to pick up' : ''),
+  )
+  const identity =
     (p.alive && r ? img(r) : '') +
     '<div><h3>' +
     (!p.alive ? ['Free flight', 'Following', 'Traitor view'][view.viewMode] : r || 'Preparing') +
     '</h3>' +
     tag(p.alive && p.credits ? p.credits + ' credits  /  C  Shop' : maps[s.settings.map]) +
     '</div>'
-  const bar = (v, c) =>
-    '<div class="bar"><span style="width:' + v + '%;background:' + c + '"></span></div>'
-  $('#health').innerHTML = p.alive
-    ? '<b>' +
-      p.hp +
-      '</b>HP &nbsp; · &nbsp; ' +
-      (p.reload > s.now ? 'Reloading' : guns[id]?.[3] ? p.ammo + ' / ' + guns[id][3] : '') +
-      bar(p.hp, p.hp <= 30 ? '#ff5346' : '#62dda3') +
-      bar(p.stamina, '#99bcff')
-    : '<b>' + p.ect + '</b> Ectoplasm' + bar(p.ect, '#b295ff')
-  $('#inv').innerHTML = p.alive
-    ? p.inv
-        .map(
-          (item, i) =>
-            '<span class="' +
-            (i === p.slot ? 'active' : '') +
-            '"><small>' +
-            (i < 10 ? i : '•') +
-            '</small>' +
-            label(item) +
-            '</span>',
-        )
-        .join('')
-    : ''
-  $('#vignette').classList.toggle('low', p.alive && p.hp <= 30)
-  $('#hint').textContent = p.alive
-    ? (p.taunt > s.now ? 'G  Taunt   ·   ' : '') +
-      'E  Use    F  Light    Z  Radio    T  Talk    Tab  Roster    Esc  Menu'
-    : '1  Fly    2  Follow    3  Traitor view    Click  Cycle    E  Possess    Space  Hop'
+  if (writes.get('identity') !== identity) {
+    $('#identity').style.color = p.alive && r ? roles[r][0] : '#f5f8fc'
+    write('identity', identity, true)
+  }
+  const low = p.alive && p.hp <= 30,
+    capacity = guns[id]?.[3]
+  const hp = p.alive ? p.hp : p.ect
+  write('hp', hp)
+  write('unit', p.alive ? 'HP' : 'Ectoplasm')
+  write('ammo', p.alive && capacity ? p.ammo + ' / ' + capacity : '')
+  const setBar = (selector, value) => {
+    if (writes.get(selector) !== value) {
+      $(selector).style.transform = 'scaleX(' + value / 100 + ')'
+      writes.set(selector, value)
+    }
+  }
+  setBar('#life', hp)
+  setBar('#stamina', p.alive ? p.stamina : 0)
+  const mode = !p.alive ? 'ghost' : low ? 'low' : ''
+  if (writes.get('mode') !== mode) {
+    $('#health').className = mode
+    $('#vignette').classList.toggle('low', low)
+    writes.set('mode', mode)
+  }
+  const reloading = p.alive && p.reload > s.now ? p.reload : 0
+  if (lastReload !== reloading) {
+    const reload = $('#reload')
+    reload.hidden = !reloading
+    if (reloading)
+      reload.firstElementChild.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], {
+        duration: reloading - s.now,
+        fill: 'forwards',
+      })
+    lastReload = reloading
+  }
+  const inventory = p.alive ? p.inv.join('|') : ''
+  if (inventory !== lastInventory || writes.get('slot') !== p.slot) {
+    lastInventory = inventory
+    writes.set('slot', p.slot)
+    write(
+      'inv',
+      p.alive
+        ? p.inv
+            .map(
+              (item, i) =>
+                '<span class="' +
+                (i === p.slot ? 'active' : '') +
+                '"><small>' +
+                (i < 10 ? i : '•') +
+                '</small>' +
+                label(item) +
+                '</span>',
+            )
+            .join('')
+        : '',
+      true,
+    )
+  }
+  write(
+    'hint',
+    p.alive
+      ? (p.taunt > s.now ? 'G  Taunt   ·   ' : '') +
+          'E  Use    F  Light    Z  Radio    T  Talk    Tab  Roster    Esc  Menu'
+      : '1  Fly    2  Follow    3  Traitor view    Click  Cycle    E  Possess    Space  Hop',
+  )
   if (p.hp <= 30 && p.alive && s.now - lastHp > 943) {
     lastHp = s.now
     audio.tone(81, 0.2, 0.14, 33)
@@ -719,7 +853,7 @@ function hud(s) {
   if (dialog === 'wires' && !s.devices.some((b) => b.id === Number($('#dialog').dataset.bomb)))
     close(false)
   if (dialog === 'board' && !$('#dialog').contains(document.activeElement))
-    $('#scores').innerHTML = s.roster.map((q) => roster(q, true)).join('')
+    write('scores', s.roster.map((q) => roster(q, true)).join(''), true)
 }
 function pause() {
   if (!inGame || state.phase === 'post') return
@@ -736,6 +870,7 @@ function pause() {
   )
 }
 function board() {
+  writes.delete('scores')
   modal(
     'board',
     'Scoreboard',
@@ -945,11 +1080,21 @@ function replay(index) {
     ? fmt(e.at) + '  ·  ' + e.k + ' → ' + e.v + '  /  ' + e.why
     : 'No recorded eliminations.'
 }
-function lock() {
-  if (!inGame || dialog || !$('#chat').hidden) return
+async function lock() {
+  if (!inGame || dialog || !$('#chat').hidden || document.pointerLockElement === canvas) return
   try {
-    canvas.requestPointerLock()?.catch(() => note('Click the game to capture your mouse.'))
-  } catch {}
+    if (profile.rawMouse) {
+      try {
+        await canvas.requestPointerLock({ unadjustedMovement: true })
+        return
+      } catch (error) {
+        if (error.name !== 'NotSupportedError' && error.name !== 'TypeError') throw error
+      }
+    }
+    await canvas.requestPointerLock()
+  } catch {
+    note('Click the game to capture your mouse.')
+  }
 }
 function toggleSound() {
   profile.sound = !profile.sound
@@ -1071,8 +1216,10 @@ document.addEventListener('input', (e) => {
     let k = id.slice(4)
     $('#v-' + k).textContent = v + ({ minutes: 'm', prep: 's', ratio: '%' }[k] || '')
   }
-  if (id === 'sens' || id === 'threshold') {
+  if (['sens', 'aimSens', 'fov', 'motion', 'threshold'].includes(id)) {
     profile[id] = Number(v)
+    const out = $('#read-' + id)
+    if (out) out.textContent = readout(id)
     audio.threshold = profile.threshold
     save()
   }
@@ -1098,6 +1245,14 @@ document.addEventListener('change', (e) => {
     profile.open = audio.open = checked
     save()
   }
+  if (id === 'adaptive' || id === 'statsToggle' || id === 'rawMouse') {
+    profile[id === 'statsToggle' ? 'stats' : id] = checked
+    save()
+    if (inGame && id === 'adaptive') {
+      view.budget.reset()
+      view.resize()
+    }
+  }
   if (id === 'quality') {
     profile.quality = value
     save()
@@ -1119,20 +1274,57 @@ document.addEventListener('pointerlockchange', () => {
 })
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
 document.addEventListener('mousemove', (e) => {
-  if (!inGame || dialog || !document.pointerLockElement) return
-  let speed = 0.0022 * profile.sens * (zoom ? 0.52 : 1)
-  view.yaw -= e.movementX * speed
-  view.pitch = clamp(view.pitch - e.movementY * speed, -1.53, 1.53)
+  if (!inGame || dialog || document.pointerLockElement !== canvas || isCursorWarp(e)) return
+  const focus = zoom && zoomable(current()) && !(state.me.reload > state.now)
+  const speed = 0.0022 * profile.sens * (focus ? profile.aimSens * (scope(current()) ? 0.6 : 1) : 1)
+  const dx = e.movementX * speed,
+    dy = e.movementY * speed
+  view.yaw -= dx
+  view.pitch = clamp(view.pitch - dy, -1.53, 1.53)
+  view.pullX = clamp(view.pullX + dx, -0.35, 0.35)
+  view.pullY = clamp(view.pullY + dy, -0.3, 0.3)
 })
 function current() {
-  let p = state?.me
+  const p = state?.me
   return p?.inv?.[p.slot]
 }
-function shoot(alt = false) {
-  if (dialog || !inGame || !document.pointerLockElement || state.phase === 'post') return
+function shoot(alt = false, automatic = false) {
+  if (
+    dialog ||
+    !inGame ||
+    document.pointerLockElement !== canvas ||
+    !state.me.alive ||
+    state.phase === 'post' ||
+    view.cameraFeed >= 0
+  )
+    return
+  const now = performance.now(),
+    p = state.me,
+    id = current(),
+    gun = guns[id]
+  if (gun && !alt && pendingSlot < 0) {
+    if (state.phase !== 'live' || p.reload > state.now) return
+    const wait = nextShot - now
+    if (wait > 0) {
+      if (!automatic && wait <= 75) {
+        clearTimeout(tapTimer)
+        tapTimer = setTimeout(() => shoot(false, true), Math.ceil(wait) + 1)
+      }
+      return
+    }
+  }
   transmit()
-  send({ type: 'fire', alt })
-  lastFire = performance.now()
+  const shot = ++shotId
+  if (!send({ type: 'fire', alt, shot }) || alt || !gun || pendingSlot >= 0) return
+  if (gun[3] && !p.ammo) {
+    nextShot = now + 180
+    return
+  }
+  nextShot = now + gun[2]
+  for (const [key, time] of predictedShots) if (now - time > 2500) predictedShots.delete(key)
+  predictedShots.set(shot, now)
+  view.kickGun(id, id === 'silenced_pistol' || !gun[3])
+  audio.cue(id)
 }
 canvas.addEventListener('mousedown', (e) => {
   if (!inGame || dialog) return
@@ -1153,31 +1345,65 @@ canvas.addEventListener('mousedown', (e) => {
     shoot()
   }
   if (e.button === 2) {
-    zoom = true
+    zoom = zoomable(current())
+    if (zoom) transmit()
     if (['magnet', 'teleporter'].includes(current())) shoot(true)
   }
 })
 document.addEventListener('mouseup', (e) => {
   if (!e.button) firing = false
-  if (e.button === 2) zoom = false
+  if (e.button === 2 && zoom) {
+    zoom = false
+    transmit()
+  }
 })
 function select(slot) {
   if (!state.me.alive) {
     if (slot >= 1 && slot <= 3) view.cycle(slot - 1)
     return
   }
+  if (!state.me.inv[slot]) return
+  pendingSlot = slot
+  pendingAt = performance.now()
+  clearTimeout(tapTimer)
   send({ type: 'slot', slot })
-  zoom = false
-  firing = false
+  zoom = firing = false
+  transmit()
 }
 canvas.addEventListener('wheel', (e) => {
   if (!inGame || dialog || !state.me.alive) return
+  if (!e.deltaY || document.pointerLockElement !== canvas) return
   let p = state.me,
     n = p.inv.length
-  select((p.slot + Math.sign(e.deltaY) + n) % n)
+  select(((pendingSlot < 0 ? p.slot : pendingSlot) + Math.sign(e.deltaY) + n) % n)
 })
+const movement = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'Space',
+  'ShiftLeft',
+  'ShiftRight',
+  'ControlLeft',
+  'ControlRight',
+  'KeyQ',
+  'KeyE',
+  'KeyR',
+])
 document.addEventListener('keydown', (e) => {
   const k = e.code
+  if (inGame && k === 'F3') {
+    e.preventDefault()
+    if (!e.repeat) {
+      profile.stats = !profile.stats
+      if ($('#statsToggle')) $('#statsToggle').checked = profile.stats
+      save()
+    }
+    return
+  }
+  if (inGame && !dialog && $('#chat').hidden && (movement.has(k) || k === 'Tab' || k === 'KeyF'))
+    e.preventDefault()
   if (e.target === $('#chat')) {
     if (k === 'Enter' || k === 'Escape') {
       let text = e.target.value
@@ -1240,9 +1466,11 @@ document.addEventListener('keydown', (e) => {
     return
   }
   held[k] = true
+  if (movement.has(k) && k !== 'KeyE') transmit()
   if (k === 'KeyE') {
     if ($('#prompt').textContent.startsWith('E  /')) held[k] = false
     if (view.cameraFeed >= 0) {
+      held[k] = false
       view.cameraFeed = -1
       return
     }
@@ -1254,13 +1482,18 @@ document.addEventListener('keydown', (e) => {
       send({ type: 'use' })
     }
   }
-  if (k === 'KeyR' && !state.me.holding) send({ type: 'reload' })
+  if (k === 'KeyR' && !state.me.holding) {
+    clearTimeout(tapTimer)
+    send({ type: 'reload' })
+  }
   if (k === 'KeyF') send({ type: 'flash' })
   if (k === 'KeyG') send({ type: 'taunt' })
   if (['ControlLeft', 'Space', 'KeyF', 'KeyR', 'KeyW', 'KeyS'].includes(k)) e.preventDefault()
 })
 document.addEventListener('keyup', (e) => {
+  const wasHeld = held[e.code]
   held[e.code] = false
+  if (wasHeld && movement.has(e.code)) transmit()
   if (e.code === 'KeyT' || e.code === 'KeyV') {
     audio.keys[e.code === 'KeyT' ? 't' : 'v'] = false
     audio.route()
@@ -1268,12 +1501,15 @@ document.addEventListener('keyup', (e) => {
   if (e.code === 'KeyZ' && dialog === 'wheel') handle('call:' + radial)
 })
 window.addEventListener('blur', release)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) release()
+})
 function keys() {
   const k = (code) => Number(!!held[code])
   return {
     f: k('KeyW') - k('KeyS'),
     s: k('KeyD') - k('KeyA'),
-    fast: !!held.ShiftLeft,
+    fast: !!(held.ShiftLeft || held.ShiftRight),
     crouch: !!(held.ControlLeft || held.ControlRight),
     jump: !!held.Space,
     rotate: !!held.KeyR,
@@ -1281,18 +1517,38 @@ function keys() {
   }
 }
 function transmit() {
-  if (!inGame || state.phase === 'post') return
-  let input = keys()
-  if (view.cameraFeed >= 0 || dialog) input = {}
-  send({ type: 'input', ...input, yaw: view.yaw, pitch: view.pitch })
-  lastInput = performance.now()
+  if (!inGame || !state || state.phase === 'post') return
+  const input = view.cameraFeed >= 0 || dialog || !$('#chat').hidden ? {} : keys()
+  input.aim = zoom && zoomable(current()) && !(state.me.reload > state.now)
+  const now = performance.now()
+  if (send({ type: 'input', ...input, inputId: ++inputId, yaw: view.yaw, pitch: view.pitch })) {
+    view.motion.record(inputId, now, view.yaw, input)
+    lastYaw = view.yaw
+    lastPitch = view.pitch
+    lastInput = now
+  }
 }
 setInterval(() => {
-  if (inGame && performance.now() - lastInput >= 30) transmit()
-  if (firing && current() === 'smg' && performance.now() - lastFire >= 94) shoot()
-}, 20)
+  if (!inGame || state.phase === 'post') return
+  const now = performance.now()
+  if (
+    firing &&
+    current() === 'smg' &&
+    now >= nextShot &&
+    state.phase === 'live' &&
+    !state.me.reload &&
+    pendingSlot < 0
+  ) {
+    shoot(false, true)
+  }
+  const active =
+    held.KeyW || held.KeyA || held.KeyS || held.KeyD || view.yaw !== lastYaw || view.pitch !== lastPitch
+  if (now - lastInput >= (active ? 30 : 170)) transmit()
+}, 10)
 function draw() {
-  if (inGame && view.scene && state?.phase !== 'post') view.draw(keys(), zoom)
+  if (inGame && !document.hidden && view.scene && state?.phase !== 'post') {
+    if (!dialog || performance.now() - view.time > 1000 / 30) view.draw(keys(), zoom)
+  }
   requestAnimationFrame(draw)
 }
 connect()
