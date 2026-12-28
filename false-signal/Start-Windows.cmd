@@ -8,14 +8,14 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist "node_modules\three\package.json" (
-  call npm install
+  call npm run install
   if errorlevel 1 (
-    echo npm install did not finish. Read the error above.
+    echo npm run install did not finish. Read the error above.
     pause
     exit /b 1
   )
 )
 if not defined PORT set "PORT=3000"
 echo Open http://localhost:%PORT% after the server starts. Press Ctrl+C to stop.
-node server.js
+call npm run start
 pause

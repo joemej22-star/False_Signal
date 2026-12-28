@@ -7,6 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "install": "node scripts/install.js",
     "start": "node server.js",
     "test": "node --test test/*.test.js",
     "assets": "node scripts/bake.js",

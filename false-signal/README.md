@@ -13,8 +13,8 @@ The repository includes a native Node Render Blueprint and your supplied GitHub 
 | --- | --- |
 | Runtime | Node |
 | Root Directory | Blank (when these files are at the repo root) |
-| Build Command | `npm ci --omit=dev` |
-| Start Command | `npm start` |
+| Build Command | `npm run install` |
+| Start Command | `npm run start` |
 | Health Check Path | `/healthz` |
 | Instance Type | Free, or a paid instance for higher capacity |
 | Environment Variables | `NODE_VERSION=22.16.0`, `NODE_ENV=production`, `HOST=0.0.0.0`, `MAX_ROOMS=4`, `MAX_CONNECTIONS=64` |
@@ -41,10 +41,11 @@ Official references: [Render Web Services](https://render.com/docs/web-services)
 Use a desktop with a keyboard and mouse, WebGL 2 and Node.js 22 or 24 with npm. Extract the whole project. Open a terminal in the directory containing `package.json` and `server.js`.
 
 ```sh
-npm install && node server.js
+npm run install
+npm run start
 ```
 
-On Windows you can also double-click `Start-Windows.cmd`. In Windows PowerShell 5, run the two commands on separate lines.
+The install command uses the committed lockfile to install dependencies with npm ci. It is safe to use normal npm install or npm ci instead. On Render, NODE_ENV=production omits development dependencies. On Windows you can also double-click `Start-Windows.cmd`.
 
 1. Open [http://localhost:3000](http://localhost:3000). Keep the server terminal open. Press Ctrl+C in that terminal to stop.
 2. Pick a nickname and choose **Create custom game**. The host can set the map, round and preparation times, roster size, traitor proportion, minimum detective roster, special roles, mutators, karma scaling and voice range.

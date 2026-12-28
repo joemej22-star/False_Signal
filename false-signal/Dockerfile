@@ -1,7 +1,8 @@
 FROM node:24-bookworm-slim
 WORKDIR /srv/game
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+COPY scripts/install.js ./scripts/install.js
+RUN npm run install -- --omit=dev --no-audit --no-fund
 COPY --chown=node:node public ./public
 COPY --chown=node:node src ./src
 COPY --chown=node:node server.js ./

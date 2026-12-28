@@ -3,8 +3,8 @@ services:
     name: false-signal
     runtime: node
     plan: free
-    buildCommand: npm ci --omit=dev
-    startCommand: npm start
+    buildCommand: npm run install
+    startCommand: npm run start
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION
