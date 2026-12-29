@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { skinById } from './skins.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { hatFiles, weaponFiles } from './rules.js'
@@ -279,7 +280,9 @@ export function asset(id) {
   })
   return g
 }
-export function outfit(color, hatId, det = false, legacy = true) {
+export function outfit(color, hatId, det = false, legacy = true, skin = "") {
+  const custom = costume(skin)
+  if (custom) return custom
   const imported = legacy && classicCharacter(det)
   const g = imported || asset(det ? 'detective' : 'operative_default')
   if (imported) {
@@ -342,9 +345,110 @@ export function prop(kind) {
     for (let i of [-1, 1])
       for (let j of [-1, 1]) tube(g, dark, i * 0.24, -0.26, j * 0.241, 0.05, 0.44, 0.05)
   } else {
-    tube(g, 0x913a2b, 0, 0, 0, 0.661, 0.992, 0.661)
+    tube(g, kind === "explosive_barrel" ? 0xc83323 : 0x913a2b, 0, 0, 0, 0.661, 0.992, 0.661)
     for (let y of [-0.471, -0.2, 0.2, 0.47]) tube(g, steel, 0, y, 0, 0.705, 0.056, 0.705)
-    tube(g, brass, 0, 0, 0, 0.675, 0.164, 0.675)
+    tube(g, kind === 'explosive_barrel' ? 0xf4c94a : brass, 0, 0, 0, 0.675, 0.164, 0.675)
+    if (kind === 'explosive_barrel') for (let i=0; i<8; i++) {
+      const a = i*Math.PI/4
+      const stripe = box(g, dark, Math.sin(a)*0.34, 0, Math.cos(a)*0.34, 0.11, 0.15, 0.015)
+      stripe.rotation.y = a; stripe.rotation.z = 0.5
+    }
   }
+  return g
+}
+
+// The costumes are original low-poly, modular silhouettes. They keep the tactical
+// arm/leg pivots, so equipment and walking animation stay compatible.
+function costume(id) {
+  const spec = skinById(id)
+  if (!spec || !id) return null
+  const [, , theme, primary, accent] = spec, g = new T.Group()
+  const visor = 0x202c39, pale = 0xd9b394
+  g.userData.costume = id
+  // Animated limbs reuse the existing named joints but have original costume shapes.
+  for (const s of [-1, 1]) {
+    const leg = node(g, s < 0 ? 'leftLeg' : 'rightLeg', s * 0.145, 0.86, 0)
+    round(leg, primary, 0, -0.21, 0, 0.23, 0.45, 0.24)
+    round(leg, accent, 0, -0.51, 0, 0.21, 0.16, 0.22)
+    round(leg, primary, 0, -0.64, 0, 0.17, 0.28, 0.19)
+    round(leg, visor, 0, -0.77, -0.035, 0.24, 0.19, 0.31)
+    const arm = node(g, s < 0 ? 'leftArm' : 'rightArm', s * 0.31, 1.37, 0)
+    round(arm, primary, 0, -0.16, 0, 0.21, 0.39, 0.22)
+    round(arm, accent, 0, -0.43, 0, 0.16, 0.25, 0.17)
+    ball(arm, visor, 0, -0.57, 0, 0.16, 0.18, 0.16)
+  }
+  const mascot = ['banana','frog','shark','star','dog','ears'].includes(theme)
+  const torso = theme === 'block' || theme === 'stone' ? box : round
+  torso(g, primary, 0, 1.15, 0, mascot ? 0.67 : 0.56, mascot ? 0.82 : 0.61, mascot ? 0.52 : 0.37)
+  if (mascot) ball(g, accent, 0, 1.13, -0.23, 0.47, 0.62, 0.16)
+  else {
+    round(g, visor, 0, 0.9, 0, 0.57, 0.09, 0.38)
+    box(g, accent, 0, 0.9, -0.2, 0.16, 0.065, 0.035)
+    for (const s of [-1,1]) round(g, accent, s * 0.185, 1.33, -0.11, 0.12, 0.24, 0.17)
+  }
+  if (theme === 'banana') {
+    ball(g, primary, 0, 1.57, 0, 0.68, 0.73, 0.53)
+    cone(g, primary, 0.08, 1.98, 0.045, 0.34, 0.56, 0.29).rotation.z = -0.35
+    box(g, accent, 0.17, 2.16, 0.07, 0.11, 0.12, 0.11).rotation.z = -0.35
+    ball(g, visor, 0, 1.67, -0.28, 0.32, 0.2, 0.1)
+  } else if (theme === 'shark') {
+    ball(g, primary, 0, 1.67, 0, 0.62, 0.53, 0.75)
+    ball(g, accent, 0, 1.57, -0.26, 0.51, 0.31, 0.5)
+    cone(g, primary, 0, 1.71, 0.38, 0.18, 0.55, 0.33).rotation.x = -0.48
+    for (const s of [-1,1]) {
+      ball(g, visor, s*0.22, 1.77, -0.28, 0.09, 0.1, 0.08)
+      cone(g, primary, s*0.39, 1.13, 0.1, 0.2, 0.36, 0.32).rotation.z = -s*0.95
+    }
+    box(g, visor, 0, 1.57, -0.49, 0.34, 0.08, 0.04)
+  } else if (['frog','dog','ears','star'].includes(theme)) {
+    ball(g, primary, 0, 1.67, 0, 0.58, 0.52, 0.52)
+    for (const s of [-1,1]) {
+      const x = s * 0.225
+      if (theme === 'frog') ball(g, primary, x, 1.92, -0.06, 0.23, 0.23, 0.23)
+      else if (theme === 'dog') round(g, accent, x, 1.73, 0, 0.17, 0.4, 0.18).rotation.z = -s * 0.35
+      else cone(g, accent, x, 1.97, 0, 0.2, 0.33, 0.18).rotation.z = -s * 0.32
+      ball(g, pale, s*0.13, theme === 'frog' ? 1.89 : 1.72, -0.27, 0.13, 0.14, 0.08)
+      ball(g, visor, s*0.13, theme === 'frog' ? 1.89 : 1.72, -0.315, 0.063, 0.08, 0.035)
+    }
+    ball(g, accent, 0, 1.56, -0.23, 0.29, 0.19, 0.23)
+    if (theme === 'dog') ball(g, visor, 0, 1.59, -0.37, 0.13, 0.09, 0.083)
+    if (theme === 'star') for (const s of [-1,1]) cone(g, primary, s*0.41, 1.34, 0.05, 0.32, 0.52, 0.38).rotation.z = -s*1.08
+  } else if (theme === 'suit' || theme === 'explorer' || theme === 'idol') {
+    round(g, pale, 0, 1.66, 0, 0.34, 0.41, 0.34)
+    round(g, visor, 0, 1.82, 0.055, 0.37, 0.16, 0.35)
+    for (const s of [-1,1]) box(g, visor, s*0.08, 1.7, -0.18, 0.095, 0.055, 0.028)
+    box(g, accent, 0, 1.28, -0.2, 0.085, 0.3, 0.04).rotation.z = 0.08
+    if (theme === 'explorer') {
+      tube(g, primary, 0, 1.85, 0, 0.55, 0.06, 0.52)
+      round(g, primary, 0, 1.93, 0, 0.34, 0.15, 0.33)
+      round(g, accent, 0, 1.17, 0.24, 0.39, 0.42, 0.25)
+    }
+    if (theme === 'idol') for (const s of [-1,1]) {
+      round(g, primary, s*0.21, 1.69, 0.12, 0.15, 0.47, 0.19).rotation.z = -s*0.38
+      ball(g, accent, s*0.19, 1.83, -0.015, 0.15, 0.15, 0.15)
+    }
+  } else {
+    const shape = theme === 'block' || theme === 'stone' ? box : round
+    shape(g, primary, 0, 1.68, 0, 0.43, 0.43, 0.42)
+    round(g, visor, 0, 1.72, -0.2, 0.37, 0.15, 0.1)
+    box(g, accent, 0, 1.72, -0.26, 0.27, 0.045, 0.027)
+    if (theme === 'armor' || theme === 'guard' || theme === 'hazmat') {
+      for (const s of [-1,1]) round(g, accent, s*0.29, 1.37, 0, 0.24, 0.22, 0.34)
+      round(g, primary, 0, 1.18, -0.21, 0.39, 0.35, 0.15)
+      box(g, accent, 0, 1.18, -0.29, 0.17, 0.07, 0.03)
+    }
+    if (theme === 'racer') {
+      cone(g, accent, 0, 1.94, 0.13, 0.19, 0.29, 0.18).rotation.x = -0.5
+      for (const s of [-1,1]) round(g, accent, s*0.19, 1.68, 0.08, 0.1, 0.31, 0.37)
+    }
+    if (theme === 'hood') ball(g, primary, 0, 1.68, 0.11, 0.54, 0.55, 0.48)
+    if (theme === 'diver') {
+      tube(g, accent, 0, 1.14, 0.28, 0.28, 0.49, 0.28)
+      ball(g, visor, 0, 1.69, -0.24, 0.39, 0.37, 0.16)
+      round(g, accent, 0, 1.68, -0.32, 0.3, 0.21, 0.06)
+    }
+    if (theme === 'stone') for (const s of [-1,1]) box(g, accent, s*0.3, 1.35, 0.05, 0.27, 0.28, 0.33).rotation.z = s * 0.2
+  }
+  g.traverse(n => { if(n.isMesh) n.userData.cachedModel = true })
   return g
 }

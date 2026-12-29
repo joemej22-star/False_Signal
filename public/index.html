@@ -72,12 +72,12 @@
       </main>
       <section id="sub" hidden></section>
       <footer>
-        <div><span class="bars"></span> V0.15.0 <span class="slash">/</span> PRIVATE MATCHES</div>
+        <div><span class="bars"></span> V0.17.0 <span class="slash">/</span> PRIVATE MATCHES</div>
         <div class="place"><i data-i="pin"></i>BLACKWOOD MANOR <span class="slash">/</span> 01 — 03</div>
       </footer>
     </div>
     <section id="lobby" hidden></section>
-    <canvas id="game" hidden></canvas>
+    <canvas id="game" tabindex="-1" hidden></canvas>
     <section id="hud" hidden>
       <div id="scope" hidden></div>
       <div id="radar" aria-hidden="true">
@@ -107,6 +107,7 @@
       <div id="transmit"></div>
       <div id="reveal"></div>
     </section>
+    <div id="grenadeFlash" aria-hidden="true" hidden></div>
     <div id="feed" hidden></div>
     <div id="chatHint" hidden aria-hidden="true">Press <kbd>Enter</kbd> to chat</div>
     <input id="chat" maxlength="120" hidden placeholder="Message the room · Enter to send" />

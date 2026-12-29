@@ -1,0 +1,30 @@
+// Original mascot and costume roster. Cosmetic only: every skin uses the same capsule.
+export const skinCatalog = [
+  ['', 'Classic operative', ''],
+  ['quarry', 'Voxel quarry worker', 'block', 0x527e6b, 0xf2a84e],
+  ['comet', 'Comet racer', 'racer', 0xc03184, 0x53e2e0],
+  ['moss', 'Moss golem', 'stone', 0x63765a, 0xd2b889],
+  ['banana', 'Banana suit', 'banana', 0xf8cf40, 0x69492e],
+  ['liaison', 'Midnight liaison', 'suit', 0x515c70, 0xd3a251],
+  ['reactor', 'Reactor technician', 'hazmat', 0xee7440, 0x79d2a8],
+  ['explorer', 'Low-poly explorer', 'explorer', 0x997052, 0x8fd5c1],
+  ['reef', 'Reef diver', 'diver', 0x249795, 0xffb853],
+  ['starfish', 'Coral star mascot', 'star', 0xff796a, 0x82e3cf],
+  ['advocate', 'Court advocate', 'suit', 0x805ba8, 0xffd680],
+  ['frog', 'Pond mascot', 'frog', 0x70a949, 0xf4cf87],
+  ['shark', 'Shark suit', 'shark', 0x638fbe, 0xece9d7],
+  ['night', 'Night runner', 'racer', 0x302846, 0xff885e],
+  ['astral', 'Astral mystic', 'hood', 0x674781, 0x9febe1],
+  ['eclipse', 'Eclipse guard', 'guard', 0x313f50, 0xffbc59],
+  ['volt', 'Volt critter', 'ears', 0x44b7b4, 0xf3e4c5],
+  ['holo', 'Hologram idol', 'idol', 0x654e9e, 0xff88dd],
+  ['orbital', 'Orbital exosuit', 'armor', 0xcab9aa, 0x244a78],
+  ['infernal', 'Infernal ranger', 'guard', 0x843c37, 0xeeb05b],
+  ['recon', 'Stealth recon', 'hood', 0x3b534a, 0xb5c47a],
+  ['professor', 'Chemistry professor', 'suit', 0x92745b, 0x69c6bc],
+  ['nocturne', 'Nocturne sentinel', 'armor', 0x43385d, 0xab93ff],
+  ['marshal', 'Desert marshal', 'explorer', 0xbb7d42, 0x45636b],
+  ['dog', 'Space hound mascot', 'dog', 0xc48c5e, 0xf4dfbd],
+]
+export const skinById = (id) => skinCatalog.find(s => s[0] === id)
+export const validSkin = (id) => skinById(id)?.[0] || ''

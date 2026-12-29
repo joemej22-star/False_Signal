@@ -32,13 +32,13 @@ export function steering(v, input, yaw, crouch, sprint, grounded, dt) {
   const f = input.f || 0,
     s = input.s || 0,
     m = Math.hypot(f, s)
-  const scale = (crouch ? 2.15 : input.aim ? 3.25 : sprint ? 6.5 : 4.25) / Math.max(1, m)
+  const scale = (input.drive || (crouch ? 2.15 : input.aim ? 3.25 : sprint ? 6.5 : 4.25)) / Math.max(1, m)
   const sin = Math.sin(yaw),
     cos = Math.cos(yaw)
   const x = (s * cos - f * sin) * scale,
     z = (-f * cos - s * sin) * scale
   // Braking is faster than starting. In the air retain momentum, with limited steering.
-  const rate = grounded ? (!m ? 42 : v.vx * x + v.vz * z < 0 ? 38 : sprint ? 17 : 26) : m ? 5.8 : 0.78
+  const rate = input.drive ? (m ? 5.4 : 9) : grounded ? (!m ? 42 : v.vx * x + v.vz * z < 0 ? 38 : sprint ? 17 : 26) : m ? 5.8 : 0.78
   const w = smoothing(rate, dt)
   // Integrate the same exponential motor on server ticks and arbitrary render intervals.
   const dx = x * dt + ((v.vx - x) * w) / rate

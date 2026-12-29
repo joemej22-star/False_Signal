@@ -1,3 +1,4 @@
+import { tacticalGrenades, isTactical } from './grenades.js'
 // Original False Signal mechanics, inspired by the social-deduction design brief.
 // Each role has its own objective and/or actionable mechanic; no external mod code is used.
 const role = (team, description, ability = '', cooldown = 0, extra = {}) => ({
@@ -372,9 +373,11 @@ export const expandedGear = {
   incendiary: item('Incendiary grenade', 'Throw a temporary damaging energy field.', 'grenade', 'both', {
     color: 0xff9553,
   }),
-  smoke: item('Smoke grenade', 'Throw a cloud that obscures visibility.', 'grenade', 'both', {
-    color: 0xb5b6bf,
-  }),
+  smoke: item(tacticalGrenades.smoke.name, 'A large, dense cloud cuts sight for 18 seconds.', 'grenade', 'both', { color: tacticalGrenades.smoke.color }),
+  he_grenade: item(tacticalGrenades.he_grenade.name, 'Severe blast damage near the impact; solid cover reduces damage.', 'grenade', 'both', { color: tacticalGrenades.he_grenade.color }),
+  molotov: item(tacticalGrenades.molotov.name, 'Spreads a wide, persistent damaging fire zone.', 'grenade', 'both', { color: tacticalGrenades.molotov.color }),
+  decoy_grenade: item(tacticalGrenades.decoy_grenade.name, 'Imitates real rifle fire in irregular bursts without doing damage.', 'grenade', 'both', { color: tacticalGrenades.decoy_grenade.color }),
+  flashbang: item(tacticalGrenades.flashbang.name, 'Blinds exposed operatives with a pure white screen, then fades.', 'grenade', 'both', { color: tacticalGrenades.flashbang.color }),
   discombobulator: item('Discombobulator', 'Throw a harmless high-force pulse.', 'grenade', 'both', {
     color: 0x8fdeff,
   }),
@@ -487,9 +490,14 @@ export const randomEvents = [
   'Speed surge',
   'Democracy',
   'Everyone investigated',
+  'Grenade resupply',
+  'Quick reloads',
+  'Heavy gravity',
+  'Vampiric hits',
+  'Full magazines',
 ]
 export const equipmentAllowed = (settings, id) =>
-  !expandedGear[id] || (settings.expandedGear !== false && settings.itemToggles?.[id] !== false)
+  !expandedGear[id] || ((isTactical(id) || settings.expandedGear !== false) && settings.itemToggles?.[id] !== false)
 export const extraShop = (r, settings) => {
   if (!settings.expandedGear) return []
   let type = expandedRoles[r]?.shop || (faction(r) === 'traitor' ? 'red' : detective(r) ? 'blue' : '')

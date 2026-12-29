@@ -98,6 +98,10 @@ export const mutations = [
   'Fog of War',
   'Pistols & Knives Only',
   'Double Credits',
+  'Steady Hands',
+  'Rapid Reloads',
+  'Heavy Gravity',
+  'Vampiric Hits',
 ]
 export const calls = [
   'Someone’s with me!',
@@ -121,7 +125,7 @@ export const guns = {
   newton_launcher: ['Newton launcher', 0, 1400, 5, 1, 0.002, 45],
 }
 export const gear = {
-  holstered: ['Holstered', 'Press X to reveal your selected equipment.'],
+  holstered: ['Holstered', 'Press Y to reveal your selected equipment.'],
   magnet: ['Magneto-stick', 'Left to grab or throw, R to rotate, right to drop.'],
   scanner: ['DNA scanner', 'Trace a body, embedded blade or armed charge.'],
   defib: ['Brainwash defibrillator', 'Convert a fallen Innocent to your side. One use.'],
@@ -203,6 +207,7 @@ export const move = (a, b, s = 1) => ({ x: a.x + b.x * s, y: a.y + b.y * s, z: a
 export const sizes = {
   crate: [0.92, 0.92, 0.92],
   barrel: [0.7, 1, 0.7],
+  explosive_barrel: [0.7, 1, 0.7],
   chair: [0.62, 0.96, 0.62],
   body: [0.53, 0.37, 1.62],
 }

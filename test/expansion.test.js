@@ -62,7 +62,7 @@ function use(r, p, id) {
 }
 test('Expansion catalog, all role weights, all procedural handheld meshes and deployable meshes are valid', () => {
   assert.equal(roleNames.length, 69)
-  assert.equal(itemNames.length, 49)
+  assert.equal(itemNames.length, 53)
   for (const name of roleNames) {
     assert.ok(roles[name])
     assert.ok(training.includes(name))

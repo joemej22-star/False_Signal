@@ -1,6 +1,18 @@
-# False Signal 0.15.0
+# False Signal 0.17.0
 
 An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All 20 selectable maps, the GLBs, the material maps and the interface art ship with the game.
+
+## Arsenal and sandbox update (v0.17.0)
+
+- **X** crouches (Ctrl is still supported); **Y** holsters; **U** cycles tactical grenades. **M** continues to expand the minimap.
+- All roles spawn with enabled HE, smoke, flashbang, Molotov and decoy grenades. Smoke spans about 21 world units for 22 seconds; fire spreads over a 19-unit diameter for 12 seconds and damage respects walls and elevations. Flashbangs cover the entire screen in solid white, then fade; exposure depends on distance and direction. Pacifists cannot deal HE or fire damage.
+- Automatic guns have deterministic weapon-specific spray with a recovery window, next-shot crosshair drift and less random spread. Gadgets have individual effects/activation animation and revised procedural models.
+- Prop disguiser copies an aimed crate, chair or barrel (defaults to crate); the camera follows behind the prop and clips against map walls. Select another item or holster to cancel the disguise and restore FPS.
+- Arcade buggy/cart vehicles spawn at clear map locations when available. Press E to enter or exit; W/S throttle and A/D steer. Driving disables weapon fire and uses the authoritative player capsule, not a full rigid-body wheel/chassis simulation.
+- Red/yellow hazard barrels can be detonated and chain-react with nearby barrels. Existing ordinary barrels remain carryable.
+- Five more random events (grenade resupply, quick reloads, heavy gravity, vampiric hits, full magazines) and four new round mutators (steady hands, rapid reloads, heavy gravity, vampiric hits).
+- The Locker includes 24 original procedural costume skins, including mascot suits, exosuits, racers and low-poly avatars. Cosmetic only, no third-party character likeness assets. Classic outfits retain existing tint/headgear.
+- Existing voice streaming, WebRTC relay and channel handling are untouched.
 
 ## Handling, performance & audio (v0.15.0)
 
@@ -20,7 +32,7 @@ In the room lobby, turn on **Special roles pack**, **Expanded roles & factions**
 
 - H: active role ability (aim first for target-specific abilities). The Guesser opens a role chooser. A dead Phantom can also use H.
 - C: role-specific credit shop. B: transfer the equipped purchased item to a targeted nearby player, including Beggar recruitment. E: interact with devices, search evidence, or collect floor equipment.
-- J / N: accept/reject an active majority vote. X: holster the current item. Mouse wheel reaches all inventory slots.
+- J / N: accept/reject an active majority vote. Y: holster the current item. Mouse wheel reaches all inventory slots.
 - New HUD displays personal objective, ability cooldown, status effects, votes and active event. The Field Manual groups roles by faction and includes a Utilities catalog.
 - New devices are original procedural multi-part 3D meshes. Grenades are server-simulated moving projectiles; smoke obscures visibility, energy fields cause damage, and pulse grenades push players. Gate placement uses safe floor positions. Drones and sentries use lightweight server-side steering and line-of-sight checks. Deployment is capped at 64 devices per room and three same-type devices per owner.
 
@@ -207,7 +219,7 @@ The HTTPS tunnel carries the web page, game and signaling traffic. Voice uses se
 | Input | Action |
 | --- | --- |
 | W A S D, mouse | Walk and look |
-| Shift, Ctrl, Space | Sprint, crouch, jump |
+| Shift, X (or Ctrl), Space | Sprint, crouch, jump |
 | Q, E | Lean left or right. E interacts when an action is available |
 | E | Take a weapon, inspect a body, open a door, operate a tester, use a lever or defuse a charge |
 | F | Flashlight |
@@ -227,7 +239,7 @@ The HTTPS tunnel carries the web page, game and signaling traffic. Voice uses se
 
 **Magneto-stick.** Aim at a nearby crate, barrel, chair or corpse. Left-click to grab, hold R to rotate, left-click to throw or right-click to release. Props collide with players and map geometry.
 
-**Spectating.** Use 1 for free flight, 2 to follow a living player's view or 3 to follow the traitor team. Click to cycle targets. In flight, use Space to rise and Ctrl to descend. Look at a movable prop and press E to possess it. WASD nudges it, Space spends ectoplasm on a hop and E releases it. Corpses can be carried by living players.
+**Spectating.** Use 1 for free flight, 2 to follow a living player's view or 3 to follow the traitor team. Click to cycle targets. In flight, use Space to rise and X (or Ctrl) to descend. Look at a movable prop and press E to possess it. WASD nudges it, Space spends ectoplasm on a hop and E releases it. Corpses can be carried by living players.
 
 ## Roles, evidence and gear
 

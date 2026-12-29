@@ -1,4 +1,6 @@
+import { sprayFor, sprayIndex } from './combat-extra.js'
 import { expandedGear, detective } from './expansion.js'
+import { smokeObscures, insideSmoke } from './grenades.js'
 import { expandedModel } from './expansion-view.js'
 import { firearms, isPistol, isLongGun, fallbackGun } from './arsenal.js'
 import * as T from 'three'
@@ -88,7 +90,7 @@ export function locker(canvas, user) {
     c = new T.PerspectiveCamera(34, 1, 0.02, 50)
   c.position.set(0, 1.09, 3.75)
   c.lookAt(0, 0.93, 0)
-  let g = outfit(user.color, user.hat)
+  let g = outfit(user.color, user.hat, false, true, user.skin)
   const idle = makeAnimator(g)
   idle?.play('idle')
   let lastTime = performance.now()
@@ -601,7 +603,7 @@ function equip(g, id, first) {
       return legacy
     }
   }
-  let w = expandedGear[id]
+  let w = (expandedGear[id] || ['scanner','defuser','disguiser','teleporter','sabotage','binoculars','c4_bomb','health_station','jihad','magnet','poltergeist','defib'].includes(id))
       ? batchObject(expandedModel(id), 'expanded/hand/' + id)
       : batchObject(
           asset(
@@ -657,7 +659,7 @@ function pose(g, a, t, start = 0) {
   g.quaternion.slerp(rotation.fromArray(a, start + 3).normalize(), t)
 }
 function actor(q) {
-  let g = outfit(q.color, q.hat, detective(q.role))
+  let g = outfit(q.color, q.hat, detective(q.role), true, q.skin)
   let bones = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'].map((n) => g.getObjectByName(n))
   let outline = new T.Mesh(
     new T.CapsuleGeometry(0.356, 1.15, 5, 10),
@@ -1026,7 +1028,7 @@ export class View {
       if (
         !players.get(id)?.pos ||
         a.det !== detective(players.get(id).role) ||
-        (!a.g.userData.classic && classicAvailable('character', a.det ? 'detective' : 'operative'))
+        (!a.g.userData.costume && !a.g.userData.classic && classicAvailable('character', a.det ? 'detective' : 'operative'))
       ) {
         this.scene.remove(a.g)
         a.animator?.dispose()
@@ -1056,15 +1058,18 @@ export class View {
         a.wep = equip(a.g, q.held, false)
         a.held = q.held
       }
-      if (q.shell && !a.shell) {
-        a.shell = prop('crate')
-        a.shell.position.set(0, 0.46, 0)
+      if (q.shell && (!a.shell || a.shellKind !== q.shell)) {
+        a.shell?.removeFromParent()
+        a.shellKind = q.shell
+        a.shell = prop(typeof q.shell === 'string' ? q.shell : 'crate')
+        a.shell.position.set(0, 0.48, 0)
         a.g.add(a.shell)
       }
       if (a.shell) {
         a.shell.visible = !!q.shell
         for (const child of a.g.children) if (child !== a.shell) child.visible = !q.shell
       }
+      if (a.wep) a.wep.visible = !q.ride && !q.shell
       a.tgt = q
       a.track.push(q, s.now)
     }
@@ -1082,7 +1087,7 @@ export class View {
             limbs = []
           if (k === 'body') {
             let q = s.roster.find((p) => p.id === arr[9]) || { color: '#40505c', hat: 0 }
-            person = outfit(q.color, q.hat, detective(q.role))
+            person = outfit(q.color, q.hat, detective(q.role), true, q.skin)
             for (let name of ['leftArm', 'leftLeg', 'rightArm', 'rightLeg']) {
               let part = person.getObjectByName(name),
                 seg = new T.Group()
@@ -1140,7 +1145,7 @@ export class View {
               ? 'c4_bomb'
               : d.type === 'station'
                 ? 'health_station'
-                : d.type === 'projectile'
+                : ['projectile', 'vehicle'].includes(d.type)
                   ? d.item || 'incendiary'
                   : d.type,
         })),
@@ -1155,14 +1160,17 @@ export class View {
             (classicAvailable('world', i.item) && existing.userData.classic !== 'world'))
         ) {
           this.scene.remove(existing)
+          existing.traverse((n) => { if (n.isInstancedMesh) n.dispose() })
           this.items.delete(i.key)
           existing = null
         }
         if (!existing) {
           let g =
-            i.type && !['bomb', 'station', 'projectile'].includes(i.type)
-              ? batchObject(expandedModel(i.type, true), 'expanded/device/' + i.type)
-              : tool(i.item)
+            ['smoke', 'molotov'].includes(i.type)
+              ? expandedModel(i.type, true)
+              : i.type && !['bomb', 'station', 'projectile'].includes(i.type)
+                ? batchObject(expandedModel(i.type === 'vehicle' ? i.item : i.type, true), 'expanded/device/' + (i.type === 'vehicle' ? i.item : i.type))
+                : tool(i.item)
           g.userData.itemId = i.item
           g.userData.deviceType = i.type
           if (i.type === 'bomb' || i.type === 'station') g.scale.setScalar(i.type === 'bomb' ? 1.4 : 2.6)
@@ -1174,13 +1182,14 @@ export class View {
         }
         const mesh = this.items.get(i.key)
         if (i.type && mesh) {
-          mesh.position.set(i.x, i.y + (i.type === 'projectile' ? 0 : 0.34), i.z)
-          if (Number.isFinite(i.dir)) mesh.rotation.y = i.dir
+          if (i.type === 'vehicle') { mesh.userData.vehicleTarget = [i.x,i.y,i.z,i.dir] } else mesh.position.set(i.x, i.y + (['projectile', 'smoke', 'molotov', 'decoy_grenade', 'vehicle'].includes(i.type) ? 0 : 0.34), i.z)
+          if (i.type !== 'vehicle' && Number.isFinite(i.dir)) mesh.rotation.y = i.dir
         }
       }
       for (let [id, g] of this.items)
         if (!present.has(id)) {
           this.scene.remove(g)
+          g.traverse((n) => { if (n.isInstancedMesh) n.dispose() })
           this.items.delete(id)
         }
     }
@@ -1224,6 +1233,10 @@ export class View {
     target.z = start[2] + dir.z * best
   }
   kickGun(id, quiet) {
+    const now = performance.now()
+    this.sprayNext = sprayIndex(id, this.sprayWeapon, this.sprayAt, now, this.sprayNext)
+    this.sprayWeapon = id
+    this.sprayAt = now
     const amount = kicks[id] || 0.55
     this.kick = Math.min(1.7, this.kick * 0.68 + amount)
     this.bounce = Math.min(1.25, this.bounce * 0.48 + amount)
@@ -1473,6 +1486,7 @@ export class View {
       a = this.terrain,
       inFeed = this.cameraFeed >= 0,
       count = 0
+    const third = !dead && !inFeed && !!(view?.shell || view?.ride)
     const renderTime = this.clock.read(now)
     const motor = !dead && !inFeed && view.pos ? this.motion.update(now, dt, keys, motion) : null
     if (dead && this.viewMode) {
@@ -1506,6 +1520,25 @@ export class View {
       orig.z -= Math.sin(yaw) * pose.lean * 0.24
       // Camera pitch stays aligned with the authoritative shot direction.
       cam.rotation.set(pitch, yaw, -pose.lean * 0.085, 'YXZ')
+      if (third) {
+        const actual = view.ride ? this.actors.get(view.id)?.track.read(renderTime)?.pos : null
+        const target = actual ? V().fromArray(actual) : V(motor.x, motor.y, motor.z)
+        target.y += view.ride ? 1.15 : 0.65
+        const dir = direction(yaw, pitch)
+        const offset = V(-dir.x * 4.5, 1.7 - dir.y * 2.1, -dir.z * 4.5)
+        const candidate = target.clone().add(offset)
+        if (this.occluded(target, candidate, 0.03)) {
+          let lo = 0, hi = 1
+          for (let i=0;i<6;i++) {
+            const mid=(lo+hi)/2
+            if (this.occluded(target, target.clone().addScaledVector(offset, mid), 0.03)) hi=mid
+            else lo=mid
+          }
+          candidate.copy(target).addScaledVector(offset, Math.max(0, lo-0.05))
+        }
+        orig.copy(candidate)
+        if (orig.distanceToSquared(target) > 0.001) cam.lookAt(target)
+      }
     } else {
       let obj = this.phys.get(me.possess)
       if (obj) this.free.copy(obj.g.position).add(V(0, 1.16, 0))
@@ -1520,7 +1553,7 @@ export class View {
       orig.copy(this.free)
       cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
     }
-    const focus = !!(zoom && !dead && !inFeed && zoomable(view.held) && !(me.reload > s.now))
+    const focus = !!(zoom && !dead && !inFeed && !third && zoomable(view.held) && !(me.reload > s.now))
     const scoped = focus && scope(view.held)
     this.aim += (+focus - this.aim) * smoothing(19, dt)
     const speed = motor ? Math.min(7, Math.hypot(motor.vx, motor.vz)) : view?.speed || 0
@@ -1540,9 +1573,14 @@ export class View {
       cam.updateProjectionMatrix()
     }
     if (hud.scope.hidden === scoped) hud.scope.hidden = !scoped
-    const noCross = !!(scoped || inFeed)
+    const noCross = !!(scoped || inFeed || third)
     if (hud.cross.hidden !== noCross) hud.cross.hidden = noCross
     const spread = spreadFor(view?.held, speed, view?.c, focus, view?.airborne)
+    const n = this.sprayWeapon === view?.held && now - (this.sprayAt || 0) < 430 ? this.sprayNext + 1 : 0
+    const pattern = sprayFor(view?.held, n)
+    const pixels = innerHeight * 0.5 / Math.tan(cam.fov * Math.PI / 360)
+    const shift = 'translate(calc(-50% + ' + (-pattern.yaw * pixels).toFixed(1) + 'px),calc(-50% + ' + (-pattern.pitch * pixels).toFixed(1) + 'px))'
+    if (this.crossShift !== shift) hud.cross.style.transform = this.crossShift = shift
     const gap = Math.round(
       3 +
         Math.min(24, (spread * innerHeight * 0.5) / Math.tan((cam.fov * Math.PI) / 360)) +
@@ -1570,16 +1608,28 @@ export class View {
         skinCorpse(o)
       if (weight === 1) o.movingUntil = 0
     }
-    for (let [key, g] of this.items)
+    for (let [key, g] of this.items) {
       if (key.startsWith('l')) {
         g.rotation.y = t
         g.position.y = g.userData.restHeight + Math.sin(t * 3) * 0.031
+      } else if (g.userData.deviceType === 'vehicle' && g.userData.vehicleTarget) {
+        const [x,y,z,dir] = g.userData.vehicleTarget
+        g.position.lerp(V(x,y,z), smoothing(20,dt))
+        g.rotation.y += Math.atan2(Math.sin(dir-g.rotation.y), Math.cos(dir-g.rotation.y))*smoothing(20,dt)
+      } else if (g.userData.deviceType === 'molotov') {
+        g.scale.y = 1 + Math.sin(t * 8 + g.position.x) * 0.11
+        for (const child of g.children) if (child.userData.embers) child.position.y = Math.sin(t*2.1+g.position.x)*0.22
+      } else if (g.userData.deviceType === 'smoke') {
+        // Slowly roll puffs without resizing the gameplay obstruction.
+        g.rotation.y = t * 0.13 + g.position.x
       }
+    }
     let prompt = '',
       best = 0.959,
       nearest = 4.3
     this.hover = null
     const tag = (p, text, color, cls = '') => {
+      if (!dead && smokeObscures(s.devices, orig, p)) return
       const ndc = p.project(cam)
       if (ndc.z >= 1 || ndc.z <= 0 || Math.abs(ndc.x) >= 1 || Math.abs(ndc.y) >= 1) return
       let node = this.tags[count++]
@@ -1606,20 +1656,31 @@ export class View {
         g = a.g,
         angles = a.track.read(renderTime)
       g.position.fromArray(angles.pos)
-      if (q.flash && id !== view?.id) flashes.push(q)
+      if (id === view?.id && third && !view.ride) g.position.set(motor.x,motor.y,motor.z)
+      if (q.ride) g.position.y += 0.20
       this.bound.center.copy(g.position).y += 0.92
-      g.visible = (id !== view?.id || inFeed) && this.frustum.intersectsSphere(this.bound)
+      const obscuredBySmoke = !dead && smokeObscures(s.devices, orig, this.bound.center)
+      if (q.flash && id !== view?.id && !obscuredBySmoke) flashes.push(q)
+      g.visible = !obscuredBySmoke && (id !== view?.id || inFeed || third) && this.frustum.intersectsSphere(this.bound)
       a.elapsed = Math.min(a.elapsed + dt, 0.12)
       if (!g.visible) continue
       const head = this.scratch.head.copy(g.position)
       head.y += q.c ? 1.36 : 2.08
       const d = orig.distanceTo(head)
       if (d < 9 || a.elapsed >= (d < 22 ? 0.033 : 0.067)) {
-        animate(a, q, t, a.elapsed, angles)
+        if (q.shell) { g.rotation.set(0, angles.yaw, 0); g.scale.y=1 }
+        else if (q.ride) {
+          const v=s.devices.find(v=>v.id===q.ride)
+          animate(a, {...q,c:true,speed:0,emote:-1}, t,a.elapsed,{...angles,yaw:v?.dir??angles.yaw,pitch:0,lean:0})
+          if (a.animator) g.scale.y=0.9
+        } else {
+          if (a.animator) g.scale.y=1
+          animate(a, q, t, a.elapsed, angles)
+        }
         a.elapsed = 0
       }
       a.outline.visible = false
-      if (q.hidden && !dead) continue
+      if (id === view?.id || (q.hidden && !dead)) continue
       const body = this.scratch.body.copy(head)
       body.y -= 0.52
       const facing = this.scratch.delta.copy(body).sub(orig).normalize().dot(dir)
@@ -1699,7 +1760,7 @@ export class View {
         }
       }
       for (const b of s.devices) {
-        if (b.type === 'projectile' || b.type === 'smoke' || b.type === 'incendiary') continue
+        if (['projectile', 'smoke', 'incendiary', 'molotov', 'decoy_grenade'].includes(b.type)) continue
         const pt = V(b.x, b.y + 0.25, b.z),
           d = orig.distanceTo(pt)
         if (d > 12 || this.occluded(orig, pt, 0.08)) continue
@@ -1715,7 +1776,7 @@ export class View {
           d < 2.9 &&
           (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
         )
-          control = 'E  /  Inspect device'
+          control = b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : 'E  /  Inspect device'
         pt.y += 0.39
         tag(
           pt,
@@ -1723,7 +1784,7 @@ export class View {
             ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's'
             : b.type === 'station'
               ? 'HEALTH'
-              : label(b.type),
+              : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : label(b.type),
           b.type === 'bomb' ? '#ff6153' : '#77ffab',
         )
       }
@@ -1745,6 +1806,7 @@ export class View {
           'diamond',
         )
     } else if (me.possess) prompt = 'E  /  Release     SPACE  /  Haunt'
+    if (me.ride) prompt = 'E  Exit vehicle   ·   W/S  Throttle   ·   A/D  Steer'
     if (inFeed) prompt = 'CCTV   ' + (this.cameraFeed + 1) + '   ·   Click  /  Next    ·    E  /  Exit'
     if (!document.pointerLockElement && !inFeed && hud.overlay.hidden && hud.chat.hidden)
       prompt = 'Click to take control'
@@ -1787,11 +1849,10 @@ export class View {
         orig.y < 4 &&
         orig.y > 0
     this.scene.fog.color.set(gas ? 0x6fab55 : [0x546679, 0xb9d7e5, 0xebb574][this.theme])
-    const smoke = s.devices.some(
-      (d) => d.type === 'smoke' && orig.distanceToSquared(V(d.x, d.y, d.z)) < 16,
-    )
+    const smoke = s.devices.some((d) => d.type === 'smoke' && insideSmoke(orig, d))
+    if (smoke) this.scene.fog.color.set(0xa5aaad)
     this.scene.fog.density = smoke
-      ? 0.45
+      ? 1.1
       : gas
         ? 0.27
         : s.mod === mutations[2] || s.event?.name === 'Dense fog'
@@ -1810,7 +1871,7 @@ export class View {
         this.r.render(this.scene, cam)
       }
     } else this.r.render(this.scene, cam)
-    if (!inFeed && view?.pos && !scoped) {
+    if (!inFeed && view?.pos && !scoped && !third) {
       const ready = classicAvailable('view', view.held)
       if (view.held !== this.current || !this.hand || (ready && !this.hand.userData.classicView)) {
         this.hand?.removeFromParent()
@@ -1864,15 +1925,16 @@ export class View {
         const swing = ['crowbar', 'tactical_knife'].includes(view.held)
           ? Math.sin(Math.PI * clamp((now - this.fired) / 270, 0, 1))
           : 0
+        const gesture = !firearms[view.held] && !['pistol','crowbar','tactical_knife','golden_deagle','silenced_pistol','newton_launcher','holstered'].includes(view.held) ? Math.sin(Math.PI * clamp((now - (this.gadgetAt || -1000)) / 370,0,1)) : 0
         const lower =
           reload || me.warp > s.now ? 1 : Math.max(0, 1 - (now - this.equipAt) / 170) * motion
         this.hand.position.set(
           0.212 - 0.158 * focus + dx - 0.16 * swing,
-          -0.218 + 0.086 * focus + dy + 0.021 * recoil - 0.105 * lower,
+          -0.218 + 0.086 * focus + dy + 0.021 * recoil - 0.105 * lower - 0.06 * gesture,
           -0.445 + 0.074 * recoil - 0.092 * swing,
         )
         this.hand.rotation.set(
-          0.029 + recoil * 0.157 - swing * 0.6,
+          0.029 + recoil * 0.157 - swing * 0.6 - 0.3 * gesture,
           0.097 * (1 - focus) + swing * 0.42,
           roll - 0.052 - 0.68 * lower,
         )

@@ -1748,3 +1748,27 @@ button.avatar:enabled:hover {
     font-size: 10px;
   }
 }
+
+/* The flashbang covers the entire game, including scope, HUD, and name tags. */
+#grenadeFlash {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  opacity: 1;
+  z-index: 2147483647;
+  pointer-events: none;
+  transition: none;
+}
+#grenadeFlash[hidden] { display: none; }
+#inv span.tactical {
+  border-color: #7f969b88;
+  letter-spacing: 0.35px;
+  font-size: 12px;
+}
+#inv span.tactical.active {
+  border-color: #ffe4a1;
+  background: #86703aef;
+  color: #fff;
+}
+
+#game:focus { outline: none; }

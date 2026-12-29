@@ -76,7 +76,8 @@ export class Arena {
     this.driver.enableSnapToGround(0.3)
     this.driver.setApplyImpulsesToDynamicBodies(true)
     this.driver.setCharacterMass(32)
-    for (let [x, y, z, k] of this.map.props) this.prop(point(x, y, z), k)
+    let barrels = 0
+    for (let [x, y, z, k] of this.map.props) this.prop(point(x, y, z), k === 'barrel' && barrels++ % 2 === 0 ? 'explosive_barrel' : k)
     this.gravity = low ? -8 : -21
     this.w.step()
   }
@@ -169,7 +170,7 @@ export class Arena {
           .setCcdEnabled(true),
       )
     let c = this.w.createCollider(
-      (kind === 'barrel'
+      (['barrel', 'explosive_barrel'].includes(kind)
         ? R.ColliderDesc.cylinder(h / 2, w / 2)
         : R.ColliderDesc.cuboid(w / 2, h / 2, d / 2)
       )
@@ -278,7 +279,7 @@ export class Arena {
     p.stamina = clamp(p.stamina + (fast ? -1.06 : 0.64), 0, 100)
     if (p.stamina <= 1) p.winded = true
     if (p.stamina > 22) p.winded = false
-    const travel = steering(p, i, p.yaw, p.crouch, fast, p.ground, 0.05)
+    const travel = steering(p, i, i.driveYaw ?? p.yaw, p.crouch, fast, p.ground, 0.05)
     // A tap survives key-up between packets. Allow two ticks beyond a ledge.
     if (i.jump && !p.jumpHeld) p.jumpBuffer = 3
     p.jumpHeld = !!i.jump
@@ -300,7 +301,7 @@ export class Arena {
         p.y + 0.6 >= lo[1] &&
         p.y < hi[1] + 0.1,
     )
-    if (ladder && !i.jump) {
+    if (ladder && !i.jump && !i.drive) {
       p.vy = i.f ? (p.pitch < -0.28 ? -1 : 1) * Math.sign(i.f) * 3.1 : 0
       p.jumpBuffer = p.grace = 0
       p.vx *= 0.75

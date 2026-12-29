@@ -14,6 +14,8 @@ import { scope, zoomable, isCursorWarp } from './handling.js'
 import { firearms, automaticGun } from './arsenal.js'
 import { icon } from './icons.js'
 import { Comms } from './audio.js'
+import { skinCatalog, validSkin } from './skins.js'
+import { tacticalGrenades, isTactical, flashOpacity } from './grenades.js'
 import {
   training,
   areas,
@@ -70,12 +72,14 @@ const slider = (id, v, min, max, step = 1) =>
   '">'
 const controlRows = [
   ['Move / sprint', 'W A S D · Shift'],
-  ['Jump / crouch', 'Space · Ctrl'],
+  ['Jump / crouch', 'Space · X'],
   ['Lean left / right', 'Q · E'],
   ['Interact / search / pick up', 'E'],
   ['Aim / fire / reload', 'RMB · LMB · R'],
-  ['Choose / holster gear', '0–9 · Wheel · X'],
+  ['Choose / holster gear', '0–9 · Wheel · Y'],
   ['Magneto-stick', '0'],
+  ['Drive / leave vehicle', 'E · W/S · A/D'],
+  ['Cycle tactical grenades / throw', 'U · LMB'],
   ['Carry or throw / rotate / drop', 'LMB · R · RMB'],
   ['Toggle flashlight', 'F'],
   ['Equipment shop', 'C'],
@@ -177,6 +181,7 @@ const randomName = () =>
   (10 + Math.floor(Math.random() * 90))
 let profile = {
   name: randomName(),
+  skin: '',
   color: colors[0],
   hat: 0,
   emote: 0,
@@ -418,6 +423,7 @@ function connectRoom(type) {
       type,
       code,
       name: profile.name,
+      skin: validSkin(profile.skin),
       hat: profile.hat,
       color: profile.color,
       emote: profile.emote,
@@ -444,7 +450,9 @@ function navigate(page) {
       action('play', icon('close'), 'square') +
       '</div><div class="split"><div><canvas id="model"></canvas><div style="text-align:center">' +
       tag('Drag to rotate') +
-      '</div></div><div class="col"><label>Outfit tint</label><div class="row wrap">' +
+      '</div></div><div class="col"><label for="skin">Character skin</label><select id="skin">' +
+      skinCatalog.map(([id, title]) => '<option value="' + id + '"' + (validSkin(profile.skin) === id ? ' selected' : '') + '>' + safe(title) + '</option>').join('') +
+      '</select><label>Outfit tint (classic)</label><div class="row wrap">' +
       colors
         .map(
           (c, i) =>
@@ -854,7 +862,7 @@ function expansionSettings() {
     '<div class="expansion-options">' +
       row('Expanded role pack', check('exp-roles', m.expanded)) +
       row('Expanded equipment', check('exp-gear', m.expandedGear)) +
-      '<p>Role weight: 0 disables spawning; 100 gives greater selection weight within its faction. Core factions remain represented. Special roles pack must be enabled. Solo practice can override role selection.</p></div><div class="row wrap">' +
+      '<p>All roles start with the five enabled tactical grenades, even when expanded equipment is off. Each item toggle independently controls availability. Role weight: 0 disables spawning; 100 gives greater selection weight within its faction. Core factions remain represented. Special roles pack must be enabled. Solo practice can override role selection.</p></div><div class="row wrap">' +
       action('weightsOff', 'Disable all roles') +
       action('weightsDefault', 'Reset role weights') +
       action('itemsOn', 'Enable all utilities') +
@@ -923,6 +931,7 @@ function startPlay(s, imported = null) {
 }
 function stopPlay() {
   inGame = false
+  updateFlash(null)
   loadingMap = null
   roomMode = ''
   renderFailed = false
@@ -941,6 +950,7 @@ function stopPlay() {
 function update(s) {
   let last = state
   state = s
+  updateFlash(s)
   if (!last) hidden('#menu', true)
   if (s.phase === 'lobby') {
     if (inGame || renderFailed || loadingMap) stopPlay()
@@ -1183,11 +1193,11 @@ function hud(s) {
             .map(
               (item, i) =>
                 '<span class="' +
-                (i === p.slot ? 'active' : '') +
-                '"><small>' +
+                (i === p.slot ? 'active' : '') + (isTactical(item) ? ' tactical' : '') +
+                '" title="' + safe(label(item)) + '"><small>' +
                 (i < 10 ? i : '•') +
                 '</small>' +
-                label(item) +
+                (tacticalGrenades[item]?.short || safe(label(item))) +
                 '</span>',
             )
             .join('')
@@ -1199,6 +1209,7 @@ function hud(s) {
     'hint',
     p.alive
       ? (p.taunt > s.now ? 'G  Taunt   ·   ' : '') +
+          (isTactical(id) ? label(id) + ' · LMB  Throw   U  Next grenade   ·   ' : 'U  Grenades   ·   ') +
           'E  Use    F  Light    Z  Radio    T  Talk    Tab  Roster    Esc  Menu'
       : '1  Fly    2  Follow    3  Traitor view    Click  Cycle    E  Possess    Space  Hop',
   )
@@ -1479,6 +1490,7 @@ function replay(index) {
 async function lock() {
   if (!inGame || dialog || !$('#chat').hidden || document.pointerLockElement === canvas) return
   try {
+    canvas.focus({ preventScroll: true })
     if (profile.rawMouse) {
       try {
         await canvas.requestPointerLock({ unadjustedMovement: true })
@@ -1681,6 +1693,7 @@ document.addEventListener('change', (e) => {
     send({ type: 'config', settings: { [k]: v } })
   }
   if (id === 'device') mic(value)
+  if (id === 'skin') { profile.skin = validSkin(value); save(); navigate('locker'); return }
   if (id === 'emote') {
     profile.emote = Number(value)
     save()
@@ -1750,6 +1763,7 @@ function shoot(alt = false, automatic = false) {
     !inGame ||
     document.pointerLockElement !== canvas ||
     !state.me.alive ||
+    state.me.ride ||
     state.me.ability?.status?.includes('Restrained') ||
     state.phase === 'post' ||
     view.cameraFeed >= 0
@@ -1773,7 +1787,9 @@ function shoot(alt = false, automatic = false) {
   }
   transmit()
   const shot = ++shotId
-  if (!send({ type: 'fire', alt, shot }) || alt || !gun || pendingSlot >= 0) return
+  if (!send({ type: 'fire', alt, shot })) return
+  if (!gun && pendingSlot < 0) { view.gadgetAt = now; return }
+  if (alt || pendingSlot >= 0) return
   if (gun[3] && (!p.ammo || shotBudget === 0)) {
     audio.dry(id)
     nextShot = now + 300
@@ -1850,6 +1866,7 @@ const movement = new Set([
   'Space',
   'ShiftLeft',
   'ShiftRight',
+  'KeyX',
   'ControlLeft',
   'ControlRight',
   'KeyQ',
@@ -1953,6 +1970,15 @@ document.addEventListener('keydown', (e) => {
     wheel()
     return
   }
+  if (k === 'KeyU' && state.me.alive && document.pointerLockElement === canvas) {
+    e.preventDefault()
+    const p = state.me
+    const slots = p.inv.map((id, i) => isTactical(id) ? i : -1).filter((i) => i >= 0)
+    if (!slots.length) return note('No tactical grenades remaining.')
+    const currentSlot = pendingSlot < 0 ? p.slot : pendingSlot
+    select(slots[(slots.indexOf(currentSlot) + 1) % slots.length])
+    return
+  }
   if (k.startsWith('Digit')) {
     select(Number(k.slice(5)))
     return
@@ -1987,7 +2013,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (k === 'KeyF') send({ type: 'flash' })
   if (k === 'KeyG') send({ type: 'taunt' })
-  if (k === 'KeyX') {
+  if (k === 'KeyY') {
     zoom = firing = false
     send({ type: 'holster' })
     return
@@ -2015,7 +2041,7 @@ function keys() {
     f: k('KeyW') - k('KeyS'),
     s: k('KeyD') - k('KeyA'),
     fast: !!(held.ShiftLeft || held.ShiftRight),
-    crouch: !!(held.ControlLeft || held.ControlRight),
+    crouch: !!(held.KeyX || held.ControlLeft || held.ControlRight),
     jump: !!held.Space,
     rotate: !!held.KeyR,
     lean: k('KeyE') - k('KeyQ'),
@@ -2058,7 +2084,21 @@ setInterval(() => {
     view.pitch !== lastPitch
   if (now - lastInput >= (active ? 30 : 170)) transmit()
 }, 10)
+let flashClock = null
+function updateFlash(s) {
+  flashClock = s?.phase === 'live' && s.me.alive && s.me.ability?.blind
+    ? { blind: s.me.ability.blind, now: s.now, received: performance.now() }
+    : null
+  drawFlash()
+}
+function drawFlash() {
+  const opacity = flashClock ? flashOpacity(flashClock.blind, flashClock.now + performance.now() - flashClock.received) : 0
+  const layer = $('#grenadeFlash')
+  layer.hidden = opacity <= 0
+  if (opacity > 0) layer.style.opacity = String(opacity)
+}
 function draw() {
+  drawFlash()
   if (inGame && !document.hidden && view.scene && state?.phase !== 'post') {
     const cap = dialog ? 30 : profile.fpsLimit
     if (!cap || performance.now() - view.time >= 1000 / cap - 1.1) {

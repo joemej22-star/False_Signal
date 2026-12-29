@@ -21,6 +21,7 @@ const fields = {
     'karma',
     'cloaked',
     'shell',
+    'ride',
   ],
   me: [
     'motion',
@@ -45,6 +46,8 @@ const fields = {
     'maxHp',
     'ability',
     'holstered',
+    'ride',
+    'spray',
   ],
 }
 function equal(a, b) {
