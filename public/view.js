@@ -78,6 +78,7 @@ function renderer(canvas, alpha = false, antialias = true) {
   r.toneMapping = T.ACESFilmicToneMapping
   r.toneMappingExposure = 1.14
   r.shadowMap.enabled = true
+  r.shadowMap.autoUpdate = false
   r.shadowMap.type = T.PCFSoftShadowMap
   return r
 }
@@ -784,6 +785,10 @@ export class View {
       stats: $('#stats'),
       overlay: $('#overlay'),
       chat: $('#chat'),
+      minimap: $('#minimap'),
+      minimapCtx: $('#minimap')?.getContext('2d'),
+      pingHud: $('#pingHud'),
+      zoneHud: $('#zoneHud'),
     }
     this.canvas = canvas
     this.overlayScene = new T.Scene()
@@ -966,7 +971,7 @@ export class View {
         this.composer = null
       }
     }
-    const maxRatio = low ? 0.75 : Math.min(ultra ? 1.5 : 1, devicePixelRatio)
+    const maxRatio = low ? 0.65 : Math.min(ultra ? 1.5 : 0.9, devicePixelRatio)
     const ratio = maxRatio * (this.options.adaptive === false ? 1 : this.budget.scale)
     this.r.setDrawingBufferSize(w, h, ratio)
     for (const c of [this.cam, this.handCam]) {
@@ -1283,6 +1288,126 @@ export class View {
     this.spectate = 0
     this.free.copy(this.cam.position)
   }
+  drawMinimap() {
+    const ctx = this.hud.minimapCtx
+    const canvas = this.hud.minimap
+    if (!ctx || !canvas || !this.map) return
+    const w = canvas.width,
+      h = canvas.height,
+      r = w * 0.5,
+      scale = 2.4,
+      px = this.cam.position.x,
+      pz = this.cam.position.z,
+      py = this.cam.position.y
+    const dir = this._minimapDir || (this._minimapDir = new T.Vector3())
+    this.cam.getWorldDirection(dir)
+    const flen = Math.hypot(dir.x, dir.z) || 1
+    const fx = dir.x / flen,
+      fz = dir.z / flen,
+      rx = -fz,
+      rz = fx
+    ctx.clearRect(0, 0, w, h)
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(r, r, r - 2, 0, Math.PI * 2)
+    ctx.clip()
+    // Subtle range ring
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(r, r, r * 0.5, 0, Math.PI * 2)
+    ctx.stroke()
+    // Update player site/zone label (cardinal sector + floor)
+    if (this.hud.zoneHud) {
+      const dist = Math.hypot(px, pz)
+      let zone = 'CENTER'
+      if (dist >= 8) {
+        const ns = pz < -4 ? 'N' : pz > 4 ? 'S' : ''
+        const ew = px > 4 ? 'E' : px < -4 ? 'W' : ''
+        const map = { N: 'NORTH', S: 'SOUTH', E: 'EAST', W: 'WEST', NE: 'NORTH-EAST', NW: 'NORTH-WEST', SE: 'SOUTH-EAST', SW: 'SOUTH-WEST' }
+        zone = map[ns + ew] || 'CENTER'
+      }
+      if (py > 4.2) zone += ' · UPPER'
+      else if (py < -1.5) zone += ' · LOWER'
+      if (this.lastZone !== zone) {
+        this.lastZone = zone
+        this.hud.zoneHud.textContent = zone
+      }
+    }
+    // Nearby map structures: impassable solid walls vs passable/low/enterable areas
+    const boxes = this.map.boxes
+    if (boxes) {
+      const maxDist = r / scale + 6
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i]
+        if (!b || b.w === undefined || b.h < 0.35) continue
+        const minY = b.y - b.h * 0.5,
+          maxY = b.y + b.h * 0.5
+        // Skip far-below floors and high ceilings
+        if (maxY < py - 2.0 || minY > py + 2.4) continue
+        const cx = b.x - px,
+          cz = b.z - pz,
+          hw = b.w * 0.5,
+          hd = b.d * 0.5
+        if (Math.abs(cx) > maxDist + hw || Math.abs(cz) > maxDist + hd) continue
+        const corners = [
+          [cx - hw, cz - hd],
+          [cx + hw, cz - hd],
+          [cx + hw, cz + hd],
+          [cx - hw, cz + hd],
+        ]
+        ctx.beginPath()
+        for (let j = 0; j < 4; j++) {
+          const dx = corners[j][0],
+            dz = corners[j][1]
+          const sx = r + (dx * rx + dz * rz) * scale
+          const sy = r - (dx * fx + dz * fz) * scale
+          if (j === 0) ctx.moveTo(sx, sy)
+          else ctx.lineTo(sx, sy)
+        }
+        ctx.closePath()
+        const passable = !!b.k || minY > py + 0.9 || maxY < py - 0.6
+        if (passable) {
+          ctx.fillStyle = 'rgba(74,222,128,0.16)'
+          ctx.strokeStyle = 'rgba(74,222,128,0.45)'
+          ctx.lineWidth = 1
+          ctx.fill()
+          ctx.stroke()
+        } else {
+          ctx.fillStyle = 'rgba(148,163,184,0.58)'
+          ctx.strokeStyle = 'rgba(226,232,240,0.55)'
+          ctx.lineWidth = 0.8
+          ctx.fill()
+          ctx.stroke()
+        }
+      }
+    }
+    // North compass marker on radar rim
+    const nx = r + -rz * (r - 10)
+    const ny = r - -fz * (r - 10)
+    ctx.fillStyle = '#f87171'
+    ctx.font = 'bold 9px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('N', nx, ny)
+    // Player FOV cone
+    ctx.fillStyle = 'rgba(56,189,248,0.16)'
+    ctx.beginPath()
+    ctx.moveTo(r, r)
+    ctx.arc(r, r, r * 0.55, -Math.PI * 0.5 - 0.52, -Math.PI * 0.5 + 0.52)
+    ctx.closePath()
+    ctx.fill()
+    // Local player arrow
+    ctx.fillStyle = '#38bdf8'
+    ctx.beginPath()
+    ctx.moveTo(r, r - 6)
+    ctx.lineTo(r + 4.5, r + 5)
+    ctx.lineTo(r, r + 2.5)
+    ctx.lineTo(r - 4.5, r + 5)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
   draw(keys, zoom) {
     const now = performance.now(),
       t = now * 0.001,
@@ -1304,16 +1429,26 @@ export class View {
     this.frameCount++
     if (hud.stats.hidden === !!prefs.stats) hud.stats.hidden = !prefs.stats
     if (now - this.statTime >= 650) {
+      const ping = Math.round(this.me.ping ?? 0)
+      if (hud.pingHud && this.lastPing !== ping) {
+        this.lastPing = ping
+        hud.pingHud.textContent = ping + ' ms'
+        hud.pingHud.className = ping < 80 ? 'good' : ping < 160 ? 'mid' : 'bad'
+      }
       if (prefs.stats)
         hud.stats.textContent =
           Math.round((1000 * this.frameCount) / (now - this.statTime)) +
           ' FPS   /   ' +
-          (this.me.ping ?? 0) +
+          ping +
           ' ms   /   ' +
           Math.round(100 * this.r.getPixelRatio()) +
           '%'
       this.statTime = now
       this.frameCount = 0
+    }
+    if (hud.minimapCtx && now - (this.minimapTime || 0) >= 100) {
+      this.minimapTime = now
+      this.drawMinimap()
     }
     let s = this.s,
       me = s.me,

@@ -1634,3 +1634,69 @@ button.avatar:enabled:hover {
 }
 
 .config-entry span b,.config-entry span small{text-transform:none;letter-spacing:0;font-family:Body,sans-serif}
+
+#radar {
+  position: fixed;
+  right: 16px;
+  top: 16px;
+  width: 136px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  z-index: 4;
+}
+#minimap {
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+#pingHud {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: rgba(12, 16, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+}
+#pingHud.good {
+  color: #4ade80;
+}
+#pingHud.mid {
+  color: #fbbf24;
+}
+#pingHud.bad {
+  color: #f87171;
+}
+#zoneHud {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  #radar {
+    right: 10px;
+    top: 10px;
+    width: 96px;
+  }
+  #minimap {
+    width: 96px;
+    height: 96px;
+  }
+  #pingHud {
+    font-size: 10px;
+  }
+}
