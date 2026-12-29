@@ -1,6 +1,6 @@
 {
   "name": "false-signal",
-  "version": "0.12.0",
+  "version": "0.15.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -18,7 +18,10 @@
     "optimize": "node scripts/optimize.js",
     "test:play": "node test/play.mjs",
     "test:maps": "node test/maps-browser.mjs",
-    "maps:import": "python scripts/import_bsp.py"
+    "maps:import": "python scripts/import_bsp.py",
+    "test:arsenal": "node test/arsenal-browser.mjs",
+    "test:expansion": "node test/expansion-browser.mjs",
+    "test:audio": "node test/audio-browser.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.18.0",

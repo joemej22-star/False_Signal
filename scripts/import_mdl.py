@@ -254,6 +254,10 @@ ANIMS={
  "knife":{"idle":"idle","fire":"stab","draw":"draw"},
  "c4":{"idle":"idle1","fire":"pressbutton","draw":"draw"},
 }
+# The original aliases and shop upgrades remain valid.
+WEAPONS.update({name:name for name in (
+ "usp","p228","deagle","fiveseven","elite","xm1014","mac10","tmp","ump45","p90",
+ "galil","famas","ak47","m4a1","aug","sg552","scout","g3sg1","sg550","m249")})
 CHAR={"idle":"idle1"}
 for pose,seq in {"idle":"idle1","walk":"walk","run":"run","crouch":"crouch_idle","crouchwalk":"crouchrun"}.items():
     for kind,aim in {"pistol":"onehanded","rifle":"carbine","knife":"knife","device":"c4"}.items():
@@ -268,21 +272,42 @@ AUDIO={
  "tactical_knife":["knife_slash1","knife_slash2","knife_stab","knife_hit1","knife_deploy1"],
  "effects":["generic_reload","dryfire_pistol","dryfire_rifle","sg_explode","ric_metal-1","ric_conc-1"]
 }
+def weapon_clips(game, model, studio):
+    if game=="usp" or game=="m4a1":
+        return {"idle":"idle_unsil","fire":"shoot1_unsil","reload":"reload_unsil","draw":"draw_unsil"}
+    if game=="elite":
+        return {"idle":"idle","fire":"shoot_left1","fire_alt":"shoot_right1","reload":"reload","draw":"draw"}
+    if model in ANIMS:return ANIMS[model]
+    idle=next(x for x in ("idle","idle1") if x in studio.seqs)
+    fire=next(x for x in ("shoot1","shoot","shoot_left1") if x in studio.seqs)
+    return {"idle":idle,"fire":fire,"reload":"insert" if model=="xm1014" else "reload","draw":"draw"}
+
 def main():
     models=zipfile.ZipFile(sys.argv[1]); audio=zipfile.ZipFile(sys.argv[2])
     directory=OUT/"classic"; directory.mkdir(exist_ok=True,parents=True)
     manifest={"characters":{},"weapons":{},"sounds":AUDIO}
-    for game,model in {"operative":"sas","detective":"gign"}.items():
+    # The source archive contains the complete WAV pack. Keep the original bytes.
+    for n in audio.namelist():
+        if n.startswith("audio/cs16/") and n.lower().endswith(".wav"):
+            k=Path(n).stem
+            AUDIO.setdefault("supplied",[]).append(k)
+    only_new="--new-only" in sys.argv
+    if only_new and (directory/"manifest.json").exists():
+        manifest=json.loads((directory/"manifest.json").read_text())
+        manifest["sounds"]=AUDIO
+    for game,model in ({} if only_new else {"operative":"sas","detective":"gign"}).items():
         src=f"models/player/{model}/{model}.mdl";mdl=Studio(models.read(src))
         # Some models use different labels for utility poses. Reuse a valid aim sequence if needed.
         clips={k:(v[0],v[1] if v[1] in mdl.seqs else ("crouch_aim_onehanded" if k.startswith("crouch") else "ref_aim_onehanded")) if isinstance(v,tuple) else v for k,v in CHAR.items()}
         target=f"{game}.glb";convert(models.read(src),directory/target,"character",clips);manifest["characters"][game]=target
     for game,model in WEAPONS.items():
+        if only_new and game in manifest["weapons"]:continue
         manifest["weapons"][game]={}
         for mode,prefix in [("view","v"),("world","w"),("held","p")]:
             src=f"models/{prefix}_{model}.mdl";target=f"{game}_{mode}.glb"
             if src not in models.namelist():continue
-            convert(models.read(src),directory/target,mode,ANIMS[model] if mode=="view" else {},game=="golden_deagle")
+            raw=models.read(src)
+            convert(raw,directory/target,mode,weapon_clips(game,model,Studio(raw)) if mode=="view" else {},game=="golden_deagle")
             manifest["weapons"][game][mode]=target
     sounddir=OUT/"audio/cs16";sounddir.mkdir(exist_ok=True,parents=True)
     for name in set(sum(AUDIO.values(),[])):

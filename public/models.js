@@ -274,6 +274,7 @@ export function asset(id) {
     if (n.isMesh) {
       n.castShadow = true
       n.receiveShadow = true
+      n.userData.cachedModel = true
     }
   })
   return g
@@ -311,6 +312,7 @@ export function outfit(color, hatId, det = false, legacy = true) {
     if (n.isMesh && /^(jacket|sleeve|hem)/.test(n.name)) {
       n.material = n.material.clone()
       n.material.color.set(color)
+      n.userData.classicTint = true
       if (det) n.material.color.lerp(new T.Color(0x152f64), 0.73)
     }
   })

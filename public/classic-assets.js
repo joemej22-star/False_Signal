@@ -4,54 +4,97 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js'
 
 const base = '/assets/classic/'
 const models = new Map()
-const STATIC = {
-  pistol: 'pistol',
-  silenced_pistol: 'silenced_pistol',
-  golden_deagle: 'golden_deagle',
-  shotgun: 'shotgun',
-  smg: 'smg',
-  sniper: 'sniper',
-  tactical_knife: 'tactical_knife',
-  c4_bomb: 'c4_bomb',
-}
+const core = [
+  'pistol',
+  'silenced_pistol',
+  'golden_deagle',
+  'shotgun',
+  'smg',
+  'sniper',
+  'tactical_knife',
+  'c4_bomb',
+]
+const loader = new GLTFLoader()
+const tasks = new Map(),
+  queue = []
+let running = 0,
+  manifest,
+  fetchManifest,
+  load
 export let classicVersion = 0
-let load
+function getManifest() {
+  return (fetchManifest ??= fetch(base + 'manifest.json').then(async (r) => {
+    if (!r.ok) throw Error('Classic manifest missing')
+    return (manifest = await r.json())
+  }))
+}
+function request(key, file, urgent = false) {
+  if (tasks.has(key)) return tasks.get(key)
+  const promise = new Promise((resolve) => {
+    const job = { key, file, resolve }
+    if (urgent) queue.unshift(job)
+    else queue.push(job)
+  })
+  tasks.set(key, promise)
+  pump()
+  return promise
+}
+function pump() {
+  while (running < 5 && queue.length) {
+    const job = queue.shift()
+    running++
+    loader
+      .loadAsync(base + job.file)
+      .then((model) => {
+        model.scene.traverse((n) => {
+          if (n.isMesh) {
+            n.castShadow = n.receiveShadow = true
+            n.frustumCulled = !n.isSkinnedMesh
+            n.userData.classicShared = true
+          }
+        })
+        models.set(job.key, model)
+        classicVersion++
+      })
+      .catch((e) => console.warn('Procedural fallback for ' + job.key, e.message))
+      .finally(() => {
+        running--
+        job.resolve()
+        pump()
+      })
+  }
+}
 export function preloadClassic() {
   return (load ??= (async () => {
     try {
-      const res = await fetch(base + 'manifest.json')
-      if (!res.ok) throw new Error('Classic manifest missing')
-      const manifest = await res.json(),
-        loader = new GLTFLoader()
-      const entries = [
-        ...Object.entries(manifest.characters).map(([id, f]) => ['character/' + id, f]),
-        ...Object.entries(manifest.weapons).flatMap(([id, modes]) =>
-          Object.entries(modes).map(([k, f]) => [k + '/' + id, f]),
+      const m = await getManifest()
+      // Only characters and the already-established weapons block the core load.
+      // New equipment streams on demand, with held/view models prioritized.
+      await Promise.all([
+        ...Object.entries(m.characters).map(([id, f]) => request('character/' + id, f)),
+        ...core.flatMap((id) =>
+          Object.entries(m.weapons[id] || {}).map(([mode, file]) => request(mode + '/' + id, file)),
         ),
-      ]
-      await Promise.all(
-        entries.map(async ([key, file]) => {
-          try {
-            const model = await loader.loadAsync(base + file)
-            model.scene.traverse((n) => {
-              if (n.isMesh) {
-                n.castShadow = n.receiveShadow = true
-                n.frustumCulled = !n.isSkinnedMesh
-                n.userData.classicShared = true
-              }
-            })
-            models.set(key, model)
-          } catch (e) {
-            console.warn('Procedural fallback for ' + key, e.message)
-          }
-        }),
-      )
+      ])
     } catch (e) {
       console.warn('Using original procedural assets:', e.message)
     } finally {
       classicVersion++
     }
   })())
+}
+export function classicAvailable(mode, id) {
+  return models.has(mode + '/' + id)
+}
+export function requestClassic(mode, id) {
+  const key = mode + '/' + id
+  if (tasks.has(key)) return tasks.get(key)
+  return getManifest()
+    .then((m) => {
+      const file = m.weapons?.[id]?.[mode]
+      return file ? request(key, file, mode !== 'world') : null
+    })
+    .catch(() => null)
 }
 export function classicAsset(mode, id) {
   const model = models.get(mode + '/' + id)
@@ -62,7 +105,8 @@ export function classicAsset(mode, id) {
   return g
 }
 export function classicWeapon(id, mode) {
-  return STATIC[id] ? classicAsset(mode, id) : null
+  if (!classicAvailable(mode, id)) requestClassic(mode, id)
+  return classicAsset(mode, id)
 }
 export function classicCharacter(det) {
   return classicAsset('character', det ? 'detective' : 'operative')

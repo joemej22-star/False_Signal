@@ -1,3 +1,13 @@
+import {
+  expandedRoles,
+  expandedGear,
+  faction,
+  detective,
+  teamColors,
+  extraShop,
+  equipmentAllowed,
+} from './expansion.js'
+import { firearms } from './arsenal.js'
 import { importedMaps } from './map-catalog.js'
 export const maps = [
   'Blackwood Manor',
@@ -45,11 +55,15 @@ export const defaults = {
   karma: true,
   global: false,
   bots: true,
+  expanded: false,
+  expandedGear: false,
+  roleWeights: {},
+  itemToggles: {},
 }
 export const ranges = {
   map: [0, maps.length - 1],
   max: [4, 16],
-  soloRole: [0, 6],
+  soloRole: [0, 6 + Object.keys(expandedRoles).length],
   fillTo: [4, 16],
   minutes: [3, 10],
   prep: [15, 45],
@@ -67,10 +81,17 @@ export const roles = {
   ],
   Glitch: ['#86ebc2', 'You appear as an ally to traitors. Help the innocent team defeat them.'],
 }
+Object.assign(
+  roles,
+  Object.fromEntries(
+    Object.entries(expandedRoles).map(([name, r]) => [name, [teamColors[r.team], r.description]]),
+  ),
+)
 export const training = ['Random', ...Object.keys(roles)]
-export const traitor = (r) => r === 'Traitor' || r === 'Hypnotist'
-export const apparent = (r) => traitor(r) || r === 'Glitch' || r === 'Jester'
-export const good = (r) => !!roles[r] && !traitor(r) && r !== 'Jester'
+export const traitor = (r) => faction(r) === 'traitor'
+export const apparent = (r) =>
+  traitor(r) || r === 'Glitch' || r === 'Jester' || !!expandedRoles[r]?.apparent
+export const good = (r) => faction(r) === 'good'
 export const mutations = [
   'Low Gravity',
   'Sudden Death',
@@ -87,10 +108,12 @@ export const calls = [
   'Check the Tester!',
 ]
 export const guns = {
-  pistol: ['Pistol', 24, 280, 12, 1, 0.008, 80],
-  shotgun: ['Shotgun', 14, 900, 6, 8, 0.09, 22],
-  smg: ['SMG', 14, 100, 28, 1, 0.026, 48],
-  sniper: ['Sniper', 84, 1250, 5, 1, 0.002, 152],
+  ...Object.fromEntries(
+    Object.entries(firearms).map(([id, w]) => [
+      id,
+      [w.name, w.damage, w.interval, w.capacity, w.pellets, w.spread, w.range],
+    ]),
+  ),
   silenced_pistol: ['Silenced pistol', 31, 250, 12, 1, 0.004, 70],
   golden_deagle: ['Golden Deagle', 50, 590, 6, 1, 0.004, 95],
   tactical_knife: ['Tactical knife', 43, 520, 0, 1, 0, 2.25],
@@ -98,6 +121,7 @@ export const guns = {
   newton_launcher: ['Newton launcher', 0, 1400, 5, 1, 0.002, 45],
 }
 export const gear = {
+  holstered: ['Holstered', 'Press X to reveal your selected equipment.'],
   magnet: ['Magneto-stick', 'Left to grab or throw, R to rotate, right to drop.'],
   scanner: ['DNA scanner', 'Trace a body, embedded blade or armed charge.'],
   defib: ['Brainwash defibrillator', 'Convert a fallen Innocent to your side. One use.'],
@@ -132,6 +156,25 @@ export const shops = {
   ],
   blue: ['scanner', 'health_station', 'golden_deagle', 'defuser', 'armor', 'radar', 'binoculars'],
 }
+Object.assign(
+  gear,
+  Object.fromEntries(Object.entries(expandedGear).map(([id, g]) => [id, [g.name, g.description]])),
+)
+export const shopFor = (r, settings) =>
+  [
+    ...new Set([
+      ...(traitor(r)
+        ? shops.red
+        : detective(r)
+          ? shops.blue
+          : expandedRoles[r]?.shop === 'mixed'
+            ? ['radar', 'armor', 'health_station', 'scanner', 'teleporter']
+            : expandedRoles[r]?.shop === 'medical'
+              ? ['health_station', 'scanner']
+              : []),
+      ...extraShop(r, settings),
+    ]),
+  ].filter((id) => equipmentAllowed(settings, id))
 export const label = (id) => guns[id]?.[0] || gear[id]?.[0] || id
 export const weaponFiles = [
   'pistol',

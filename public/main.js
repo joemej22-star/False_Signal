@@ -1,6 +1,17 @@
+import {
+  expandedRoles,
+  expandedGear,
+  roleNames,
+  itemNames,
+  roleIcon,
+  teamColors,
+  faction,
+  detective,
+} from './expansion.js'
 import { loadImported } from './imported-world.js'
 import { decodeFrame } from './frames.js'
 import { scope, zoomable, isCursorWarp } from './handling.js'
+import { firearms, automaticGun } from './arsenal.js'
 import { icon } from './icons.js'
 import { Comms } from './audio.js'
 import {
@@ -14,7 +25,7 @@ import {
   label,
   gear,
   guns,
-  shops,
+  shopFor,
   traitor,
   calls,
   fmt,
@@ -40,8 +51,7 @@ const options = (list, v) =>
       (x, i) => '<option value="' + i + '" ' + (i === v ? 'selected' : '') + '>' + safe(x) + '</option>',
     )
     .join('')
-const img = (role) =>
-  '<img alt="" src="/assets/ui/icon_' + (role === 'Glitch' ? 'innocent' : role.toLowerCase()) + '.png">'
+const img = (role) => '<img alt="" src="/assets/ui/icon_' + roleIcon(role) + '.png">'
 const check = (id, v) =>
   '<input aria-label="' + id + '" type="checkbox" id="' + id + '" ' + (v ? 'checked' : '') + '>'
 const slider = (id, v, min, max, step = 1) =>
@@ -64,11 +74,13 @@ const controlRows = [
   ['Lean left / right', 'Q · E'],
   ['Interact / search / pick up', 'E'],
   ['Aim / fire / reload', 'RMB · LMB · R'],
-  ['Choose gear', '0–9 · Wheel'],
+  ['Choose / holster gear', '0–9 · Wheel · X'],
   ['Magneto-stick', '0'],
   ['Carry or throw / rotate / drop', 'LMB · R · RMB'],
   ['Toggle flashlight', 'F'],
   ['Equipment shop', 'C'],
+  ['Role ability / share purchased gear', 'H · B'],
+  ['Vote yes / no', 'J · N'],
   ['Radio wheel / text chat', 'Z · Enter'],
   ['Talk / traitor radio', 'T · V'],
   ['Scoreboard / kill taunt', 'Tab · G'],
@@ -89,20 +101,71 @@ const controls = () =>
     )
     .join('') +
   '</div>'
+const groupNames = {
+  good: 'Innocent team',
+  detective: 'Investigators',
+  traitor: 'Traitor team',
+  neutral: 'Neutral objectives',
+  solo: 'Independent threats',
+  monster: 'Monster team',
+  hive: 'Hive team',
+}
 const roleCards = () =>
-  '<div class="split">' +
-  Object.entries(roles)
-    .map(
-      ([k, [c, d]]) =>
-        '<div class="role">' +
-        img(k) +
-        '<div><h4 style="color:' +
-        c +
+  Object.entries(groupNames)
+    .map(([team, name]) => {
+      const rows = Object.entries(roles).filter(
+        ([r]) =>
+          expandedRoles[r]?.team === team ||
+          (!expandedRoles[r] &&
+            (team === 'detective' ? r === 'Detective' : r !== 'Detective' && faction(r) === team)),
+      )
+      if (!rows.length) return ''
+      return (
+        '<details class="catalog-group" ' +
+        (['good', 'detective', 'traitor'].includes(team) ? 'open' : '') +
+        '><summary style="color:' +
+        teamColors[team] +
         '">' +
-        k +
-        '</h4><p>' +
-        d +
-        '</p></div></div>',
+        name +
+        ' <span>' +
+        rows.length +
+        '</span></summary><div class="split">' +
+        rows
+          .map(
+            ([k, [c, d]]) =>
+              '<div class="role">' +
+              img(k) +
+              '<div><h4 style="color:' +
+              c +
+              '">' +
+              safe(k) +
+              '</h4><p>' +
+              safe(d) +
+              '</p>' +
+              (expandedRoles[k]?.ability ? tag('H · ' + safe(expandedRoles[k].ability)) : '') +
+              '</div></div>',
+          )
+          .join('') +
+        '</div></details>'
+      )
+    })
+    .join('')
+const deviceCatalog = () =>
+  '<div class="shop">' +
+  Object.entries(expandedGear)
+    .map(
+      ([id, g]) =>
+        '<div class="device-card">' +
+        icon('bag') +
+        '<div><strong>' +
+        safe(g.name) +
+        '</strong><small>' +
+        safe(g.description) +
+        '</small><span class="tag">' +
+        safe(g.kind) +
+        ' · ' +
+        safe(g.shop) +
+        '</span></div></div>',
     )
     .join('') +
   '</div>'
@@ -123,10 +186,14 @@ let profile = {
   rawMouse: true,
   fov: 78,
   adaptive: true,
+  fpsLimit: 0,
   motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.8,
   stats: false,
   threshold: 0.04,
   sound: true,
+  effects: 0.9,
+  voice: 1,
+  ambience: 0.65,
   open: false,
 }
 try {
@@ -174,6 +241,10 @@ let ws,
   deviceList = [],
   chatTimer = 0,
   nextShot = 0,
+  shotBudget = null,
+  localShotAt = -Infinity,
+  reloadCueAt = -Infinity,
+  localGround = null,
   shotId = 0,
   inputId = 0,
   pendingSlot = -1,
@@ -191,6 +262,7 @@ const canvas = $('#game'),
 audio.open = profile.open
 audio.threshold = profile.threshold
 audio.enabled = profile.sound
+audio.setMix({ effects: profile.effects, voice: profile.voice, ambience: profile.ambience })
 $('[data-action=sound]').innerHTML = icon(profile.sound ? 'sound' : 'muted')
 function note(text) {
   let b = $('#toast')
@@ -254,6 +326,7 @@ function connect() {
       let a = m.from ? Math.atan2(m.from[0] - v.x, v.z - m.from[2]) + view.yaw : 0
       q.style.transform = 'translate(-50%,-50%) rotate(' + a + 'rad)'
       q.animate([{ opacity: 1 }, { opacity: 0 }], 550)
+      audio.cue('hurt')
     } else if (m.type === 'hit') {
       audio.cue('hit')
       const hit = $('#hit')
@@ -272,9 +345,40 @@ function connect() {
         const v = view.cam.position,
           p = m.origin || m.pos
         const d = Math.hypot(p[0] - v.x, p[1] - v.y, p[2] - v.z)
-        const local = view.cam.worldToLocal(v.clone().fromArray(p))
-        local.blocked = d > 3 && view.occluded(v, v.clone().fromArray(p))
-        audio.cue(m.weapon || m.effect, d, own ? null : local)
+        if (d < 95 || own) {
+          const point = v.clone().fromArray(p)
+          const spatial = {
+            x: p[0],
+            y: p[1],
+            z: p[2],
+            distance: d,
+            blocked: !own && d > 3 && view.occluded(v, point),
+          }
+          audio.listener(view.cam)
+          audio.cue(m.weapon || m.effect, d, own ? null : spatial)
+        }
+      }
+      if (m.type === 'shot' && !m.quiet) {
+        // At most one solid-surface impact per shot, chosen by proximity to the listener.
+        let closest = null,
+          range = 7
+        const pos = view.cam.position
+        for (const [point, normal, blood] of m.impacts || [])
+          if (normal && !blood) {
+            const d = Math.hypot(point[0] - pos.x, point[1] - pos.y, point[2] - pos.z)
+            if (d < range) {
+              range = d
+              closest = point
+            }
+          }
+        if (closest)
+          audio.impact({
+            x: closest[0],
+            y: closest[1],
+            z: closest[2],
+            distance: range,
+            blocked: range > 2 && view.occluded(pos, pos.clone().fromArray(closest)),
+          })
       }
       view.event(m, predicted)
     }
@@ -372,30 +476,57 @@ function navigate(page) {
   } else if (page === 'manual') manual('roles')
 }
 function manual(tab) {
-  let items = { roles: 'Roles', controls: 'Controls', maps: 'Maps', play: 'How to play' }
+  let items = {
+    roles: 'Roles',
+    controls: 'Controls',
+    maps: 'Maps',
+    arsenal: 'Arsenal',
+    devices: 'Utilities',
+    play: 'How to play',
+  }
   let content =
     tab === 'roles'
       ? roleCards()
-      : tab === 'controls'
-        ? controls()
-        : tab === 'maps'
-          ? maps
-              .map(
-                (m, i) =>
-                  '<div class="role"><div><h3>' +
-                  m +
-                  '</h3><p>' +
-                  ([
-                    'Search the library and the watchtower east of the courtyard. Take either side staircase down to find the tester. The foyer floor can open.',
-                    'Look for the blue core in the middle of the compound. Keep an eye on the blast doors. Take the upper catwalks to bypass the gas.',
-                    'Cross the wooden bridge for a rune test on the north altar. Both stone galleries lead to higher ground. The crypt is accessible from either flank.',
-                  ][i] ??
-                    'Imported layout with a tester, secured Traitor room, gas trap, scattered equipment and movable props.') +
-                  '</p></div></div>',
-              )
-              .join('') +
-            '<p>Traitors can open secured panels and operate traps. The original three maps feature concealed passages and vents. Imported maps include a secured operations room with CCTV and a localized gas trap.</p>'
-          : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Survive the timer or eliminate the other team. Check bodies with E, compare witnesses, and question suspicious callouts over voice. The tester reports the person using it. A sabotaged tester can lie.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Special roles enter the pool with five or more participants. Friendly kills reduce karma. Enable damage scaling to penalize repeat offenders.</p></div>'
+      : tab === 'devices'
+        ? deviceCatalog()
+        : tab === 'controls'
+          ? controls()
+          : tab === 'arsenal'
+            ? '<p>Every standard weapon is available through map pickups. You carry one regular sidearm and one regular primary weapon; picking up another in the same class swaps it. Role equipment is separate.</p><div class="arsenal-list">' +
+              Object.entries(firearms)
+                .map(
+                  ([id, w]) =>
+                    '<div class="arsenal-row"><div><strong>' +
+                    safe(w.name) +
+                    '</strong><small>' +
+                    safe(w.category) +
+                    (w.automatic ? ' · Automatic' : ' · Single shot') +
+                    '</small></div><div><b>' +
+                    w.capacity +
+                    '</b><small>Magazine</small></div><div><b>' +
+                    (w.reload / 1000).toFixed(2) +
+                    's</b><small>Reload</small></div></div>',
+                )
+                .join('') +
+              '</div>'
+            : tab === 'maps'
+              ? maps
+                  .map(
+                    (m, i) =>
+                      '<div class="role"><div><h3>' +
+                      m +
+                      '</h3><p>' +
+                      ([
+                        'Search the library and the watchtower east of the courtyard. Take either side staircase down to find the tester. The foyer floor can open.',
+                        'Look for the blue core in the middle of the compound. Keep an eye on the blast doors. Take the upper catwalks to bypass the gas.',
+                        'Cross the wooden bridge for a rune test on the north altar. Both stone galleries lead to higher ground. The crypt is accessible from either flank.',
+                      ][i] ??
+                        'Imported layout with a tester, secured Traitor room, gas trap, scattered equipment and movable props.') +
+                      '</p></div></div>',
+                  )
+                  .join('') +
+                '<p>Traitors can open secured panels and operate traps. The original three maps feature concealed passages and vents. Imported maps include a secured operations room with CCTV and a localized gas trap.</p>'
+              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Survive the timer or eliminate the other team. Check bodies with E, compare witnesses, and question suspicious callouts over voice. The tester reports the person using it. A sabotaged tester can lie.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Special roles enter the pool with five or more participants. Friendly kills reduce karma. Enable damage scaling to penalize repeat offenders.</p></div>'
   $('#sub').innerHTML =
     '<div class="panel col"><div class="spread"><h2>Field manual</h2>' +
     action('play', icon('close'), 'square') +
@@ -510,8 +641,28 @@ function settings() {
           '</select>',
       ) +
       row('Adaptive resolution', check('adaptive', profile.adaptive)) +
+      row(
+        'Frame limit',
+        '<select id="fpsLimit">' +
+          [0, 30, 60, 90, 120, 144]
+            .map(
+              (n) =>
+                '<option value="' +
+                n +
+                '" ' +
+                (n === profile.fpsLimit ? 'selected' : '') +
+                '>' +
+                (n ? n + ' FPS' : 'Display refresh') +
+                '</option>',
+            )
+            .join('') +
+          '</select>',
+      ) +
       row('Performance display · F3', check('statsToggle', profile.stats)) +
       row('Sound', check('sound', profile.sound)) +
+      bar('Game effects', 'effects', 0, 1.25, 0.05) +
+      bar('Voice volume', 'voice', 0, 1.25, 0.05) +
+      bar('Map ambience', 'ambience', 0, 1, 0.05) +
       '<p class="sm">Adaptive resolution adjusts 3D detail as frame rate changes. Ultra adds ambient occlusion and bloom.</p></div></div>' +
       (match ? '<hr>' + micControls() : '') +
       action('close', 'Done', 'primary'),
@@ -625,6 +776,11 @@ function lobby() {
     range('detective', 'Detective minimum', 3, 16, '') +
     '<hr>' +
     toggle('special', 'Special roles pack') +
+    toggle('expanded', 'Expanded roles & factions') +
+    toggle('expandedGear', 'Expanded gadgets & grenades') +
+    (host
+      ? action('expansion', 'Configure roles and utilities', 'secondary')
+      : tag('Expanded settings are host controlled')) +
     toggle('mutators', 'Random round mutators') +
     toggle('karma', 'Karma damage scaling') +
     toggle('global', 'Global voice') +
@@ -634,11 +790,94 @@ function lobby() {
       ? row(
           'Solo practice role',
           '<select id="set-soloRole">' +
-            options(m.special ? training : training.slice(0, 4), m.soloRole) +
+            options(
+              m.special ? (m.expanded ? training : training.slice(0, 7)) : training.slice(0, 4),
+              m.soloRole,
+            ) +
             '</select>',
         )
       : '')
   if (!host) for (let n of $$('#settingsList input,#settingsList select')) n.disabled = true
+}
+function expansionSettings() {
+  const m = state?.settings
+  if (!m || state.host !== state.me.id || state.phase !== 'lobby') return
+  const roleRows = Object.entries(groupNames)
+    .map(([team, title]) => {
+      const names = roleNames.filter((r) => expandedRoles[r].team === team)
+      if (!names.length) return ''
+      return (
+        '<details class="catalog-group" open><summary style="color:' +
+        teamColors[team] +
+        '">' +
+        title +
+        '</summary><div class="config-grid">' +
+        names
+          .map(
+            (r) =>
+              '<label class="config-entry"><span><b>' +
+              safe(r) +
+              '</b><small>' +
+              safe(expandedRoles[r].description) +
+              '</small></span><input type="number" min="0" max="100" value="' +
+              (m.roleWeights?.[r] ?? 60) +
+              '" data-role-weight="' +
+              safe(r) +
+              '" aria-label="' +
+              safe(r) +
+              ' spawn weight"></label>',
+          )
+          .join('') +
+        '</div></details>'
+      )
+    })
+    .join('')
+  const items = itemNames
+    .map(
+      (id) =>
+        '<label class="config-entry"><span><b>' +
+        safe(expandedGear[id].name) +
+        '</b><small>' +
+        safe(expandedGear[id].description) +
+        '</small></span><input type="checkbox" data-gear-toggle="' +
+        id +
+        '" ' +
+        (m.itemToggles?.[id] !== false ? 'checked' : '') +
+        '></label>',
+    )
+    .join('')
+  modal(
+    'expansion',
+    'Expanded match configuration',
+    '<div class="expansion-options">' +
+      row('Expanded role pack', check('exp-roles', m.expanded)) +
+      row('Expanded equipment', check('exp-gear', m.expandedGear)) +
+      '<p>Role weight: 0 disables spawning; 100 gives greater selection weight within its faction. Core factions remain represented. Special roles pack must be enabled. Solo practice can override role selection.</p></div><div class="row wrap">' +
+      action('weightsOff', 'Disable all roles') +
+      action('weightsDefault', 'Reset role weights') +
+      action('itemsOn', 'Enable all utilities') +
+      action('itemsOff', 'Disable all utilities') +
+      '</div><h4>Role selection weights</h4>' +
+      roleRows +
+      '<h4>Equipment availability</h4><div class="config-grid">' +
+      items +
+      '</div><div class="expansion-footer">' +
+      action('applyExpansion', 'Apply match configuration', 'primary') +
+      '</div>',
+    true,
+  )
+}
+function guessMenu() {
+  modal(
+    'guess',
+    'Guess the targeted role',
+    '<p>Aim at an operative before choosing a role. The server checks your last aim.</p><div class="guess-grid">' +
+      Object.keys(roles)
+        .map((r, i) => action('guessRole:' + i, safe(r)))
+        .join('') +
+      '</div>',
+    true,
+  )
 }
 function startPlay(s, imported = null) {
   roomMode = 'playing'
@@ -646,6 +885,9 @@ function startPlay(s, imported = null) {
   predictedShots.clear()
   pendingSlot = -1
   nextShot = 0
+  shotBudget = null
+  localGround = null
+  reloadCueAt = -Infinity
   writes.clear()
   lastInventory = ''
   lastReload = 0
@@ -746,11 +988,27 @@ function update(s) {
     else if (inGame) view.sync(s)
     if (!inGame) return
     if (pendingSlot === s.me.slot || performance.now() - pendingAt > 450) pendingSlot = -1
-    if (s.me.slot !== last?.me?.slot || s.me.inv[s.me.slot] !== last?.me?.inv?.[last?.me?.slot]) {
+    if (
+      s.me.slot !== last?.me?.slot ||
+      s.me.inv[s.me.slot] !== last?.me?.inv?.[last?.me?.slot] ||
+      s.me.holstered !== last?.me?.holstered
+    ) {
+      audio.cancelReload()
+      shotBudget = s.me.ammo
+      nextShot = 0
+      reloadCueAt = -Infinity
       zoom = firing = false
       clearTimeout(tapTimer)
     }
+    if (
+      shotBudget == null ||
+      performance.now() - localShotAt > 320 ||
+      (last?.me?.reload && !s.me.reload)
+    )
+      shotBudget = s.me.ammo
+    else if (Number.isFinite(s.me.ammo)) shotBudget = Math.min(shotBudget, s.me.ammo)
     if (s.phase === 'post') {
+      audio.cancelReload()
       if (last?.phase !== 'post') {
         view.draw(keys(), false)
         post()
@@ -761,6 +1019,8 @@ function update(s) {
       if (s.me.role && s.me.role !== last?.me?.role && s.me.alive) reveal(s.me.role)
       if (!s.me.alive && last?.me?.alive) {
         predictedShots.clear()
+        audio.cancelReload()
+        localGround = null
         nextShot = 0
         release()
         close(false)
@@ -768,16 +1028,27 @@ function update(s) {
         note('Eliminated. You can now spectate or haunt a prop.')
       }
       if (s.me.reload > 0 && !last?.me?.reload) {
-        audio.reload(s.me.inv[s.me.slot], Math.max(0.1, (s.me.reload - s.now) / 1000))
+        if (performance.now() - reloadCueAt > 350)
+          audio.reload(s.me.inv[s.me.slot], Math.max(0.1, (s.me.reload - s.now) / 1000))
       }
-      audio.footsteps(s, view.cam.position)
+      const grounded = !!s.me.motion?.[4]
+      if (s.me.alive && localGround && !localGround.ground && grounded && localGround.vy < -2.7)
+        audio.land(Math.min(1.5, Math.abs(localGround.vy) / 6))
+      localGround = s.me.alive ? { ground: grounded, vy: s.me.motion?.[3] || 0 } : null
+      audio.listener(view.cam)
+      audio.footsteps(s, view.cam.position, (pos) =>
+        view.blocked([view.cam.position.x, view.cam.position.y - 1.3, view.cam.position.z], pos),
+      )
+      audio.devices(s, view.cam.position, (p) =>
+        view.occluded(view.cam.position, view.cam.position.clone().set(p.x, p.y, p.z)),
+      )
       hud(s)
     }
   }
   audio.update(s, (a, b) => inGame && view.blocked(a, b))
 }
 function reveal(role) {
-  const [color, desc] = roles[role]
+  const [color, desc] = roles[role] || ['#fff', 'Your assignment changed.']
   audio.cue('reveal')
   let el = $('#reveal')
   el.style.color = color
@@ -795,7 +1066,7 @@ function write(id, value, html = false) {
 }
 function hud(s) {
   const p = s.me,
-    id = p.inv[p.slot],
+    id = p.holstered ? 'holstered' : p.inv[p.slot],
     r = p.role
   write(
     'timer',
@@ -818,7 +1089,11 @@ function hud(s) {
     '<div><h3>' +
     (!p.alive ? ['Free flight', 'Following', 'Traitor view'][view.viewMode] : r || 'Preparing') +
     '</h3>' +
-    tag(p.alive && p.credits ? p.credits + ' credits  /  C  Shop' : maps[s.settings.map]) +
+    tag(
+      p.alive && shopFor(r, s.settings).length
+        ? p.credits + ' credits  /  C  Shop'
+        : maps[s.settings.map],
+    ) +
     '</div>'
   if (writes.get('identity') !== identity) {
     $('#identity').style.color = p.alive && r ? roles[r][0] : '#f5f8fc'
@@ -828,15 +1103,52 @@ function hud(s) {
     capacity = guns[id]?.[3]
   const hp = p.alive ? p.hp : p.ect
   write('hp', hp)
+  const ability = p.ability
+  const vote = ability?.vote
+  write(
+    'abilityHud',
+    ((p.alive || r === 'Phantom') && ability?.ability
+      ? '<b>H · ' +
+        safe(ability.ability) +
+        '</b> <span>' +
+        (ability.ready ? ability.ready + 's' : 'READY') +
+        '</span><small>' +
+        safe(ability.objective) +
+        '</small>'
+      : p.alive && ability?.objective
+        ? '<small>' + safe(ability.objective) + '</small>'
+        : '') +
+      (ability?.status?.length
+        ? '<small class="effect-status">' + safe(ability.status.join(' · ')) + '</small>'
+        : '') +
+      (s.event
+        ? '<small>EVENT · ' +
+          safe(s.event.name) +
+          ' · ' +
+          Math.max(0, Math.ceil((s.event.end - s.now) / 1000)) +
+          's</small>'
+        : '') +
+      (vote && p.alive
+        ? '<small>Vote: ' +
+          safe(vote.target) +
+          ' · J yes / N no · ' +
+          vote.yes +
+          '/' +
+          vote.no +
+          '</small>'
+        : ''),
+    true,
+  )
+
   write('unit', p.alive ? 'HP' : 'Ectoplasm')
-  write('ammo', p.alive && capacity ? p.ammo + ' / ' + capacity : '')
+  write('ammo', p.alive && capacity ? (shotBudget ?? p.ammo) + ' / ' + capacity : '')
   const setBar = (selector, value) => {
     if (writes.get(selector) !== value) {
       $(selector).style.transform = 'scaleX(' + value / 100 + ')'
       writes.set(selector, value)
     }
   }
-  setBar('#life', hp)
+  setBar('#life', p.alive ? Math.min(100, (100 * hp) / (p.maxHp || 100)) : hp)
   setBar('#stamina', p.alive ? p.stamina : 0)
   const mode = !p.alive ? 'ghost' : low ? 'low' : ''
   if (writes.get('mode') !== mode) {
@@ -926,8 +1238,8 @@ function board() {
 }
 function shop() {
   const p = state.me,
-    items = traitor(p.role) ? shops.red : p.role === 'Detective' ? shops.blue : null
-  if (!items || !p.alive) return note('Only detectives and traitors can buy equipment.')
+    items = shopFor(p.role, state.settings)
+  if (!items.length || !p.alive) return note('Your current role has no equipment shop.')
   modal(
     'shop',
     'Equipment   /   ' + p.credits + ' credits',
@@ -944,7 +1256,7 @@ function shop() {
               ? 'disabled'
               : '') +
             '>' +
-            icon(id === 'health_station' ? 'cross' : id) +
+            icon(id === 'health_station' ? 'cross' : expandedGear[id] ? 'bag' : id) +
             '<div><strong>' +
             label(id) +
             ' · ' +
@@ -1079,7 +1391,16 @@ function post() {
         .map((q) =>
           row(
             '<b style="color:' + roles[q.role][0] + '">' + safe(q.name) + '</b>',
-            tag(q.role + ' · ' + q.kills + ' K · ' + (q.delta > 0 ? '+' : '') + q.delta + ' karma'),
+            tag(
+              q.role +
+                (q.bonus ? ' · Objective met' : '') +
+                ' · ' +
+                q.kills +
+                ' K · ' +
+                (q.delta > 0 ? '+' : '') +
+                q.delta +
+                ' karma',
+            ),
           ),
         )
         .join('') +
@@ -1170,7 +1491,8 @@ function toggleSound() {
   profile.sound = !profile.sound
   audio.enabled = profile.sound
   audio.init()
-  audio.master.gain.value = profile.sound ? 0.68 : 0
+  audio.master.gain.setTargetAtTime(profile.sound ? 0.68 : 0, audio.ctx.currentTime, 0.025)
+  if (!profile.sound) window.speechSynthesis?.cancel()
   $('[data-action=sound]').innerHTML = icon(profile.sound ? 'sound' : 'muted')
   save()
 }
@@ -1226,6 +1548,35 @@ async function handle(a) {
   if (key === 'enableMic') await mic()
   if (key === 'sound') toggleSound()
   if (key === 'settings') settings()
+  if (key === 'expansion') expansionSettings()
+  if (key === 'weightsOff' || key === 'weightsDefault')
+    for (const el of $$('[data-role-weight]')) el.value = key === 'weightsOff' ? 0 : 60
+  if (key === 'itemsOn' || key === 'itemsOff')
+    for (const el of $$('[data-gear-toggle]')) el.checked = key === 'itemsOn'
+  if (key === 'applyExpansion' && state?.host === state?.me?.id && state.phase === 'lobby') {
+    const roleWeights = Object.fromEntries(
+      $$('[data-role-weight]').map((el) => [el.dataset.roleWeight, Math.round(clamp(el.value, 0, 100))]),
+    )
+    const itemToggles = Object.fromEntries(
+      $$('[data-gear-toggle]').map((el) => [el.dataset.gearToggle, el.checked]),
+    )
+    send({
+      type: 'config',
+      settings: {
+        expanded: $('#exp-roles').checked,
+        expandedGear: $('#exp-gear').checked,
+        roleWeights,
+        itemToggles,
+      },
+    })
+    controlsHash = ''
+    close(false)
+  }
+  if (key === 'guessRole') {
+    send({ type: 'ability', guess: Object.keys(roles)[Number(v)] })
+    close()
+  }
+
   if (key === 'controls') modal('controls', 'Controls', controls(), true)
   if (key === 'leave') send({ type: 'leave' })
   if (key === 'close') close()
@@ -1304,11 +1655,12 @@ document.addEventListener('input', (e) => {
     let k = id.slice(4)
     $('#v-' + k).textContent = v + ({ minutes: 'm', prep: 's', ratio: '%' }[k] || '')
   }
-  if (['sens', 'aimSens', 'fov', 'motion', 'threshold'].includes(id)) {
+  if (['sens', 'aimSens', 'fov', 'motion', 'threshold', 'effects', 'voice', 'ambience'].includes(id)) {
     profile[id] = Number(v)
     const out = $('#read-' + id)
     if (out) out.textContent = readout(id)
     audio.threshold = profile.threshold
+    audio.setMix({ effects: profile.effects, voice: profile.voice, ambience: profile.ambience })
     save()
   }
   if (id.startsWith('volume-')) audio.volumes.set(id.slice(7), Number(v))
@@ -1341,6 +1693,14 @@ document.addEventListener('change', (e) => {
       view.resize()
     }
   }
+  if (id === 'fpsLimit') {
+    profile.fpsLimit = Number(value)
+    save()
+    if (inGame) {
+      view.budget.reset()
+      view.resize()
+    }
+  }
   if (id === 'quality') {
     profile.quality = value
     save()
@@ -1364,7 +1724,10 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault())
 document.addEventListener('mousemove', (e) => {
   if (!inGame || dialog || document.pointerLockElement !== canvas || isCursorWarp(e)) return
   const focus = zoom && zoomable(current()) && !(state.me.reload > state.now)
-  const speed = 0.0022 * profile.sens * (focus ? profile.aimSens * (scope(current()) ? 0.6 : 1) : 1)
+  const speed =
+    (state.me.ability?.status?.includes('Disrupted') ? 0.0011 : 0.0022) *
+    profile.sens *
+    (focus ? profile.aimSens * (scope(current()) ? 0.6 : 1) : 1)
   const dx = e.movementX * speed,
     dy = e.movementY * speed
   view.yaw -= dx
@@ -1374,7 +1737,7 @@ document.addEventListener('mousemove', (e) => {
 })
 function current() {
   const p = state?.me
-  return p?.inv?.[p.slot]
+  return p?.holstered ? 'holstered' : p?.inv?.[p.slot]
 }
 function shoot(alt = false, automatic = false) {
   if (
@@ -1382,6 +1745,7 @@ function shoot(alt = false, automatic = false) {
     !inGame ||
     document.pointerLockElement !== canvas ||
     !state.me.alive ||
+    state.me.ability?.status?.includes('Restrained') ||
     state.phase === 'post' ||
     view.cameraFeed >= 0
   )
@@ -1390,6 +1754,7 @@ function shoot(alt = false, automatic = false) {
     p = state.me,
     id = current(),
     gun = guns[id]
+  if (id === 'holstered') return
   if (gun && !alt && pendingSlot < 0) {
     if (state.phase !== 'live' || p.reload > state.now) return
     const wait = nextShot - now
@@ -1404,15 +1769,21 @@ function shoot(alt = false, automatic = false) {
   transmit()
   const shot = ++shotId
   if (!send({ type: 'fire', alt, shot }) || alt || !gun || pendingSlot >= 0) return
-  if (gun[3] && !p.ammo) {
-    nextShot = now + 180
+  if (gun[3] && (!p.ammo || shotBudget === 0)) {
+    audio.dry(id)
+    nextShot = now + 300
     return
   }
-  nextShot = now + gun[2]
+  if (gun[3]) shotBudget = Math.max(0, (shotBudget ?? p.ammo) - 1)
+  localShotAt = now
+  // Carry small browser scheduling delays forward instead of accumulating them.
+  nextShot =
+    (automatic && now - nextShot < Math.min(45, gun[2] / 2) && nextShot > 0 ? nextShot : now) + gun[2]
   for (const [key, time] of predictedShots) if (now - time > 2500) predictedShots.delete(key)
   predictedShots.set(shot, now)
   view.kickGun(id, id === 'silenced_pistol' || !gun[3])
   audio.cue(id)
+  if (gun[3]) $('#ammo').textContent = shotBudget + ' / ' + gun[3]
 }
 canvas.addEventListener('mousedown', (e) => {
   if (!inGame || dialog) return
@@ -1435,7 +1806,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 2) {
     zoom = zoomable(current())
     if (zoom) transmit()
-    if (['magnet', 'teleporter'].includes(current())) shoot(true)
+    if (['magnet', 'teleporter', 'tactical_knife'].includes(current())) shoot(true)
   }
 })
 document.addEventListener('mouseup', (e) => {
@@ -1451,6 +1822,7 @@ function select(slot) {
     return
   }
   if (!state.me.inv[slot]) return
+  audio.cancelReload()
   pendingSlot = slot
   pendingAt = performance.now()
   clearTimeout(tapTimer)
@@ -1545,6 +1917,23 @@ document.addEventListener('keydown', (e) => {
     shop()
     return
   }
+  if (k === 'KeyH') {
+    if (!state.me.ability?.ability) return note('No active ability for this role.')
+    transmit()
+    if (state.me.role === 'Guesser' && state.me.alive) guessMenu()
+    else send({ type: 'ability' })
+    return
+  }
+  if (k === 'KeyB' && state.me.alive) {
+    transmit()
+    send({ type: 'share' })
+    return
+  }
+  if ((k === 'KeyJ' || k === 'KeyN') && state.me.ability?.vote) {
+    send({ type: 'vote', yes: k === 'KeyJ' })
+    return
+  }
+
   if (k === 'KeyZ' && state.me.alive) {
     wheel()
     return
@@ -1553,6 +1942,7 @@ document.addEventListener('keydown', (e) => {
     select(Number(k.slice(5)))
     return
   }
+  if (document.pointerLockElement !== canvas) return
   held[k] = true
   if (movement.has(k) && k !== 'KeyE') transmit()
   if (k === 'KeyE') {
@@ -1572,10 +1962,21 @@ document.addEventListener('keydown', (e) => {
   }
   if (k === 'KeyR' && !state.me.holding) {
     clearTimeout(tapTimer)
+    const id = current(),
+      cap = guns[id]?.[3]
+    if (cap && state.me.ammo < cap && !state.me.reload && performance.now() - reloadCueAt > 350) {
+      reloadCueAt = performance.now()
+      audio.reload(id, (firearms[id]?.reload ?? 1350) / 1000)
+    }
     send({ type: 'reload' })
   }
   if (k === 'KeyF') send({ type: 'flash' })
   if (k === 'KeyG') send({ type: 'taunt' })
+  if (k === 'KeyX') {
+    zoom = firing = false
+    send({ type: 'holster' })
+    return
+  }
   if (['ControlLeft', 'Space', 'KeyF', 'KeyR', 'KeyW', 'KeyS'].includes(k)) e.preventDefault()
 })
 document.addEventListener('keyup', (e) => {
@@ -1593,6 +1994,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) release()
 })
 function keys() {
+  if (document.pointerLockElement !== canvas || document.hidden) return { f: 0, s: 0 }
   const k = (code) => Number(!!held[code])
   return {
     f: k('KeyW') - k('KeyS'),
@@ -1607,7 +2009,11 @@ function keys() {
 function transmit() {
   if (!inGame || !state || state.phase === 'post') return
   const input = view.cameraFeed >= 0 || dialog || !$('#chat').hidden ? {} : keys()
-  input.aim = zoom && zoomable(current()) && !(state.me.reload > state.now)
+  input.aim =
+    document.pointerLockElement === canvas &&
+    zoom &&
+    zoomable(current()) &&
+    !(state.me.reload > state.now)
   const now = performance.now()
   if (send({ type: 'input', ...input, inputId: ++inputId, yaw: view.yaw, pitch: view.pitch })) {
     view.motion.record(inputId, now, view.yaw, input)
@@ -1621,7 +2027,7 @@ setInterval(() => {
   const now = performance.now()
   if (
     firing &&
-    current() === 'smg' &&
+    automaticGun(current()) &&
     now >= nextShot &&
     state.phase === 'live' &&
     !state.me.reload &&
@@ -1630,12 +2036,20 @@ setInterval(() => {
     shoot(false, true)
   }
   const active =
-    held.KeyW || held.KeyA || held.KeyS || held.KeyD || view.yaw !== lastYaw || view.pitch !== lastPitch
+    firing ||
+    zoom ||
+    Object.keys(held).some((k) => movement.has(k) && held[k]) ||
+    view.yaw !== lastYaw ||
+    view.pitch !== lastPitch
   if (now - lastInput >= (active ? 30 : 170)) transmit()
 }, 10)
 function draw() {
   if (inGame && !document.hidden && view.scene && state?.phase !== 'post') {
-    if (!dialog || performance.now() - view.time > 1000 / 30) view.draw(keys(), zoom)
+    const cap = dialog ? 30 : profile.fpsLimit
+    if (!cap || performance.now() - view.time >= 1000 / cap - 1.1) {
+      view.draw(keys(), zoom)
+      audio.listener(view.cam)
+    }
   }
   requestAnimationFrame(draw)
 }

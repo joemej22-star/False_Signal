@@ -1,5 +1,20 @@
+import { Expansion, augmentRoles } from './expansion.js'
+import {
+  expandedRoles,
+  expandedGear,
+  roleNames,
+  itemNames,
+  faction,
+  detective,
+  harmless,
+  hostile,
+  publicBadge,
+  teamKey,
+  equipmentAllowed,
+} from '../public/expansion.js'
 import { randomInt } from 'node:crypto'
 import { spreadFor, zoomable } from '../public/handling.js'
+import { firearms, firearmIds, isPistol, automaticGun } from '../public/arsenal.js'
 import { Arena, vec, eye, aiming, point } from './world.js'
 import {
   training,
@@ -18,7 +33,7 @@ import {
   direction,
   clamp,
   guns,
-  shops,
+  shopFor,
   label,
   calls,
 } from '../public/rules.js'
@@ -82,7 +97,7 @@ export function assign(ids, settings) {
   if (special && pool.length > 1) draw('Jester')
   if (special && pool.length > 1) draw('Glitch')
   for (let id of pool) result.set(id, 'Innocent')
-  return result
+  return augmentRoles(result, settings)
 }
 export class Room {
   constructor(code, send) {
@@ -90,7 +105,8 @@ export class Room {
     this.players = new Map()
     this.host = ''
     this.send = send
-    this.settings = { ...defaults }
+    this.settings = { ...defaults, roleWeights: {}, itemToggles: {} }
+    this.exp = new Expansion(this)
     this.phase = 'lobby'
     this.now = Date.now()
     this.round = 0
@@ -175,12 +191,25 @@ export class Room {
     if (this.phase !== 'lobby' || !data) return
     for (let [k, v] of Object.entries(data)) {
       if (!Object.hasOwn(defaults, k)) continue
-      this.settings[k] = Object.hasOwn(ranges, k) ? Math.round(clamp(v, ...ranges[k])) : v === true
+      if (k === 'roleWeights' || k === 'itemToggles') {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+        const names = k === 'roleWeights' ? roleNames : itemNames
+        const next = { ...this.settings[k] }
+        for (const name of names)
+          if (Object.hasOwn(v, name))
+            next[name] = k === 'roleWeights' ? Math.round(clamp(v[name], 0, 100)) : v[name] === true
+        this.settings[k] = next
+      } else
+        this.settings[k] = Object.hasOwn(ranges, k) ? Math.round(clamp(v, ...ranges[k])) : v === true
     }
     this.settings.max = Math.max(this.humans.length, this.settings.max)
     this.settings.fillTo = Math.min(this.settings.max, this.settings.fillTo)
     if (!this.settings.bots || this.humans.length !== 1) this.settings.soloRole = 0
-    if (!this.settings.special && this.settings.soloRole > 3) this.settings.soloRole = 0
+    if (
+      (!this.settings.special && this.settings.soloRole > 3) ||
+      (!this.settings.expanded && this.settings.soloRole > 6)
+    )
+      this.settings.soloRole = 0
     this.fill()
   }
   leave(p) {
@@ -227,6 +256,8 @@ export class Room {
     }
     this.round++
     this.phase = 'prep'
+    this.exp.reset()
+    this.event = null
     this.end = this.now + this.settings.prep * 1000
     this.mod = this.settings.mutators ? pick(mutations) : ''
     this.arena = new Arena(this.settings.map, this.mod === mutations[0])
@@ -240,9 +271,8 @@ export class Room {
     this.alarm = null
     this.noise = null
     this.result = null
-    this.loot = this.arena.map.loot
-      .filter(() => this.mod !== mutations[3])
-      .map(([x, y, z, item], id) => ({ x, y, z, item, id }))
+    this.loot = this.armory()
+    this.nextLoot = this.loot.length
     this.all.forEach((p, i) => {
       const map = this.arena.map
       const spawnIndex = map.imported
@@ -260,13 +290,14 @@ export class Room {
         hp: this.mod === mutations[1] ? 1 : 100,
         credits: 0,
         inv: ['magnet', 'crowbar', 'pistol'],
-        ammo: { pistol: 12 },
+        ammo: { pistol: guns.pistol[3] },
         slot: 2,
         reload: 0,
         fire: 0,
         action: 0,
         emoting: 0,
         flash: false,
+        holstered: false,
         words: '',
         lastCall: 0,
         scan: 0,
@@ -278,6 +309,7 @@ export class Room {
         threats: new Map(),
         target: null,
         goal: null,
+        nextLoot: 0,
         route: null,
         rethink: 0,
         stuck: 0,
@@ -299,9 +331,69 @@ export class Room {
         cover: 0,
         taunt: 0,
       })
+      this.exp.resetPlayer(p)
+      p.purchased = new Set()
       this.arena.spawn(p, point(x, y + 0.03, z))
     })
     this.arena.w.step()
+  }
+  armory() {
+    const a = this.arena,
+      m = a.map
+    const allowed = firearmIds.filter(
+      (id) => id !== 'pistol' && (this.mod !== mutations[3] || isPistol(id)),
+    )
+    // A normal round includes every regular gun (the Glock is already equipped).
+    // Keep authored pickup spots, then choose spaced walkable patrol locations.
+    const anchors = m.loot.map(([x, y, z]) => point(x, y, z))
+    const candidates = [...m.patrol, ...m.spawns].map(([x, y, z]) => point(x, y, z))
+    const isStatic = (c) => !a.entities.get(c.handle) || a.entities.get(c.handle).kind === 'wall'
+    const required = allowed.length
+    for (const gap of [2.1, 1.35, 0.9]) {
+      for (const p of candidates) {
+        if (anchors.length >= required) break
+        if (anchors.some((q) => distance(q, p) < gap)) continue
+        const hit = a.ray(up(p, 0.55), point(0, -1, 0), 1.65, null, isStatic)
+        if (!hit || hit.normal.y < 0.65 || Math.abs(hit.pos.y - p.y) > 0.7) continue
+        const at = up(hit.pos, 0.04)
+        const center = up(at, 0.55)
+        if (
+          [point(1, 0, 0), point(-1, 0, 0), point(0, 0, 1), point(0, 0, -1)].some((dir) =>
+            a.ray(center, dir, 0.38, null, isStatic),
+          )
+        )
+          continue
+        anchors.push(at)
+      }
+    }
+    // Sparse tiny maps can reuse an authored site with a small neighboring offset.
+    for (let i = 0; anchors.length < required && i < m.loot.length * 8; i++) {
+      const [x, y, z] = m.loot[i % m.loot.length],
+        angle = ((i % 8) * Math.PI) / 4
+      const p = point(x + Math.cos(angle) * 0.85, y, z + Math.sin(angle) * 0.85)
+      if (anchors.some((q) => distance(q, p) < 0.55)) continue
+      const hit = a.ray(up(p, 0.55), point(0, -1, 0), 1.4, null, isStatic)
+      if (hit && hit.normal.y > 0.65 && Math.abs(hit.pos.y - y) < 0.5) anchors.push(up(hit.pos, 0.04))
+    }
+    // Fisher–Yates gives each round a new distribution while including the full set.
+    for (let i = allowed.length - 1; i > 0; i--) {
+      const j = randomInt(i + 1)
+      ;[allowed[i], allowed[j]] = [allowed[j], allowed[i]]
+    }
+    const loot = anchors
+      .slice(0, Math.max(required, m.loot.length))
+      .map((p, id) => ({ ...p, id, item: allowed[id % allowed.length] }))
+    if (this.settings.expandedGear)
+      for (const id of ['incendiary', 'smoke', 'discombobulator']) {
+        if (!equipmentAllowed(this.settings, id)) continue
+        const at = candidates.find(
+          (p) =>
+            loot.every((q) => distance(q, p) > 1.35) &&
+            a.ray(up(p, 0.55), point(0, -1, 0), 1.3, null, isStatic)?.normal.y > 0.65,
+        )
+        if (at) loot.push({ ...at, id: loot.length, item: id })
+      }
+    return loot
   }
   reveal() {
     this.phase = 'live'
@@ -321,23 +413,33 @@ export class Room {
       roll.set(host.id, wanted)
       if (![...roll.values()].some(traitor)) roll.set(others[0].id, 'Traitor')
       if (![...roll.values()].some(good)) roll.set(others.at(-1).id, 'Innocent')
+      if (wanted === 'Good Twin' || wanted === 'Evil Twin') {
+        const other = wanted === 'Good Twin' ? 'Evil Twin' : 'Good Twin'
+        const donor = others.find((q) =>
+          wanted === 'Good Twin' ? traitor(roll.get(q.id)) : good(roll.get(q.id)),
+        )
+        if (donor) roll.set(donor.id, other)
+      }
       if (wanted === 'Hypnotist' && !Array.from(roll.values()).includes('Innocent'))
         roll.set(others.at(-1).id, 'Innocent')
     }
+    for (let p of this.living) p.role = roll.get(p.id)
     for (let p of this.living) {
-      p.role = roll.get(p.id)
       p.voice = ''
-      if (traitor(p.role) || p.role === 'Detective') p.credits = this.mod === mutations[4] ? 4 : 2
+      if (traitor(p.role) || detective(p.role)) p.credits = this.mod === mutations[4] ? 4 : 2
       if (p.role === 'Detective') this.give(p, 'scanner')
       if (p.role === 'Hypnotist') this.give(p, 'defib')
+      this.exp.init(p)
       if (p.bot && p.role === 'Detective' && p.credits) this.buy(p, 'armor')
       if (p.bot && traitor(p.role) && p.credits && Math.random() < 0.48) this.buy(p, 'silenced_pistol')
       p.brain = this.now + 3200 + randomInt(4200)
       p.radar = this.now
     }
+    this.exp.linkTwins()
   }
   checkWin() {
     if (this.phase !== 'live') return
+    if (this.exp.checkWin()) return
     if (!this.living.some((p) => traitor(p.role))) this.finish('Innocents', 'The last traitor fell.')
     else if (!this.living.some((p) => good(p.role)))
       this.finish('Traitors', 'The innocent team was eliminated.')
@@ -355,6 +457,14 @@ export class Room {
       accuracy: p.shots ? Math.round((p.hits / p.shots) * 100) : 0,
       delta: p.karma - p.oldKarma,
       alive: p.alive,
+      bonus:
+        p.alive &&
+        (p.role === 'Old Man' ||
+          (p.role === 'Cupid' &&
+            p.roleData?.bound?.length === 2 &&
+            p.roleData.bound.every((id) => this.players.get(id)?.alive)) ||
+          (p.role === 'Pharaoh' && this.objects.some((o) => o.type === 'shrine' && o.owner === p.id)) ||
+          (p.role === 'Bodyguard' && this.players.get(p.roleData?.bond)?.alive)),
     }))
     const best = (fn) => {
       let p = [...scores].sort((a, b) => fn(b) - fn(a))[0]
@@ -377,36 +487,47 @@ export class Room {
     }
   }
   give(p, item) {
-    if (!p.inv.includes(item)) p.inv.push(item)
+    if (!p.inv.includes(item)) {
+      p.inv.push(item)
+    }
     if (guns[item]) p.ammo[item] = guns[item][3]
+    return true
   }
   equip(p, slot) {
-    if (!p.inv[slot] || slot === p.slot) return
+    if (!p.inv[slot]) return
+    if (p.holstered) p.holstered = false
+    if (slot === p.slot) return
     this.arena.release(p)
     p.slot = slot
+    p.lastFireWeapon = null
     p.queuedShot = null
     p.input.aim = false
     p.reload = 0
   }
   useUp(p, id) {
     p.inv = p.inv.filter((k) => k !== id)
-    p.slot = 2
+    p.slot = Math.min(2, p.inv.length - 1)
+    p.holstered = false
     p.queuedShot = null
     p.reload = 0
   }
   buy(p, id, timer) {
-    let list = traitor(p.role) ? shops.red : p.role === 'Detective' ? shops.blue : []
-    if (!list.includes(id) || !p.credits || p.inv.includes(id)) return
+    let list = shopFor(p.role, this.settings)
+    if (!p.alive || !list.includes(id) || !p.credits || p.inv.includes(id) || p.inv.length >= 16) return
     if (this.mod === mutations[3] && id === 'newton_launcher')
       return this.tell(p, 'Heavy guns are disabled.')
     p.credits--
     this.give(p, id)
+    p.purchased ??= new Set()
+    p.purchased.add(id)
     if (id === 'c4_bomb') p.fuse = clamp(timer, 45, 120)
     if (!['radar', 'armor'].includes(id)) this.equip(p, p.inv.indexOf(id))
     this.tell(p, label(id) + ' acquired.')
   }
   damage(v, k, n, why, instant = false) {
-    if (!v?.alive || this.phase !== 'live' || k?.role === 'Jester') return
+    if (!v?.alive || this.phase !== 'live' || !Number.isFinite(n) || n <= 0) return
+    n = this.exp.damage(v, k, n, why, instant)
+    if (n <= 0 || !v.alive || this.phase !== 'live') return
     if (!instant && v.inv.includes('armor')) n *= 0.65
     if (!instant && k && k !== v && this.settings.karma) n *= Math.max(0.4, k.karma / 1000)
     v.hp = Math.max(0, v.hp - Math.ceil(n))
@@ -435,6 +556,16 @@ export class Room {
     v.warp = 0
     v.input = {}
     this.arena.removePlayer(v)
+    const primary = v.inv.find((id) => firearms[id] && !isPistol(id))
+    if (primary) {
+      this.loot = [
+        ...this.loot,
+        { x: v.x, y: v.y, z: v.z, item: primary, id: this.nextLoot++, ammo: v.ammo[primary] || 0 },
+      ]
+      delete v.ammo[primary]
+      v.inv = v.inv.filter((id) => id !== primary)
+      v.slot = Math.min(v.slot, v.inv.length - 1)
+    }
     let info = {
       id: v.id,
       name: v.name,
@@ -451,7 +582,7 @@ export class Room {
     if (k && k !== v) {
       k.kills++
       k.taunt = this.now + 5000
-      if ((good(k.role) && good(v.role)) || (traitor(k.role) && traitor(v.role)))
+      if (teamKey(k) === teamKey(v) && !['neutral', ''].includes(teamKey(k)))
         k.karma = Math.max(100, k.karma - 140)
       else if (v.role !== 'Jester') k.karma = Math.min(1000, k.karma + 25)
       if (info.blade) this.useUp(k, 'tactical_knife')
@@ -465,10 +596,11 @@ export class Room {
       from: k ? vec(k) : null,
       to: vec(v),
     })
-    if (v.role === 'Jester' && ['Innocent', 'Detective'].includes(k?.role))
-      this.finish('Jester', v.name + ' baited ' + k.name + '.')
+    if (v.role === 'Jester' && good(k?.role)) this.finish('Jester', v.name + ' baited ' + k.name + '.')
+    else this.exp.onDeath(v, k, o)
   }
   identify(p, ob) {
+    if (!this.exp.identify(p, ob)) return
     let info = ob.info,
       v = this.players.get(info.id)
     if (!info.confirmed) {
@@ -517,6 +649,8 @@ export class Room {
       hidden: false,
       brain: this.now + 2200,
     })
+    this.exp.init(q)
+    q.hp = this.mod === mutations[1] ? 1 : 75
     this.useUp(p, 'defib')
     this.tell(q, 'Revived by the Hypnotist. You now fight for the Traitors.')
     this.events.push({
@@ -554,6 +688,7 @@ export class Room {
       this.objects.map((o) => ({ ...o, y: o.y + 0.25 })),
     )
     let obj = this.objects.find((o) => o.id === device?.id)
+    if (obj && this.exp.deviceUse(p, obj)) return
     if (obj?.type === 'bomb') {
       if (item === 'defuser') return this.disarm(p, obj)
       if (!p.bot) this.send(p, { type: 'wires', id: obj.id, hint: obj.wire, end: obj.end })
@@ -567,6 +702,7 @@ export class Room {
     if (control) {
       let { type, link } = control
       if (type === 'door' || type === 'secret') {
+        if (this.exp.locked.get(link) > this.now) return this.tell(p, 'Door temporarily locked.')
         if (this.trapEnd > this.now && link.startsWith('blast'))
           return this.tell(p, 'Blast doors locked.')
         a.toggle(link)
@@ -609,9 +745,46 @@ export class Room {
     if (l && distance(l, p) < 2.6 && a.sight(eye(p), up(l, 0.4), true)) this.take(p, l)
   }
   take(p, l) {
-    this.give(p, l.item)
-    this.equip(p, p.inv.indexOf(l.item))
+    if (!p.alive || !this.loot.includes(l)) return
+    if (expandedGear[l.item]?.kind === 'grenade') {
+      if (
+        !this.settings.expandedGear ||
+        !equipmentAllowed(this.settings, l.item) ||
+        p.inv.includes(l.item) ||
+        p.inv.length >= 16
+      )
+        return
+      this.loot = this.loot.filter((q) => q !== l)
+      this.give(p, l.item)
+      this.equip(p, p.inv.indexOf(l.item))
+      this.tell(p, 'Picked up ' + label(l.item))
+      return
+    }
+    if (!firearms[l.item]) return
+    if ((this.mod === mutations[3] || this.event?.name === 'Sidearms only') && !isPistol(l.item)) return
+    const oldSlot = p.inv.findIndex((id) => firearms[id] && isPistol(id) === isPistol(l.item))
+    const old = p.inv[oldSlot]
+    if (old === l.item) {
+      // Do not consume a pickup when it provides no ammunition.
+      if (p.ammo[old] >= guns[old][3]) return
+      p.ammo[old] = Math.min(guns[old][3], (p.ammo[old] || 0) + (l.ammo ?? guns[old][3]))
+      this.loot = this.loot.filter((q) => q !== l)
+      this.tell(p, label(old) + ' replenished.')
+      return
+    }
     this.loot = this.loot.filter((q) => q !== l)
+    if (oldSlot >= 0) {
+      // A swapped firearm remains available, with its own magazine. Preserve role gear.
+      this.loot.push({ ...l, id: this.nextLoot++, item: old, ammo: p.ammo[old] || 0 })
+      delete p.ammo[old]
+      p.inv[oldSlot] = l.item
+    } else p.inv.push(l.item)
+    p.ammo[l.item] = clamp(l.ammo ?? guns[l.item][3], 0, guns[l.item][3])
+    this.arena.release(p)
+    p.slot = p.inv.indexOf(l.item)
+    p.queuedShot = null
+    p.input.aim = false
+    p.reload = 0
     this.tell(p, 'Picked up ' + label(l.item))
   }
   disarm(p, b) {
@@ -653,6 +826,7 @@ export class Room {
       return
     }
     if (this.phase !== 'live') return
+    if (expandedGear[id]) return this.exp.gadget(p, id, alt)
     let device = this.objects.find((o) => distance(p, o) < 2.9 && a.sight(eye(p), up(o, 0.25), true))
     if (id === 'scanner') {
       let k = this.players.get(ob?.info?.killer || device?.owner)
@@ -711,25 +885,46 @@ export class Room {
       cap = guns[id]?.[3]
     if (cap && !p.reload && p.ammo[id] < cap) {
       p.queuedShot = null
-      p.reload = this.now + (id === 'shotgun' ? 1800 : 1350)
+      p.reload = this.now + (firearms[id]?.reload ?? 1350)
     }
   }
   shoot(p, alt = false, extra = 0, shot = 0) {
     let id = p.inv[p.slot],
       g = guns[id]
-    if (p.fire > this.now || p.reload || !id) return
+    if (p.fire > this.now || p.reload || !id || p.holstered || p.cuffedUntil > this.now) return
     if (!g) {
       p.fire = this.now + 350
       return this.gadget(p, id, alt)
     }
+    if (alt && id === 'tactical_knife' && this.phase === 'live' && !harmless(p)) {
+      const hit = this.arena.aim(p, 14),
+        v = hit?.obj?.p
+      p.fire = this.now + 1000
+      if (v?.alive) this.damage(v, p, 45, 'Tactical knife', false)
+      this.useUp(p, id)
+      this.broadcast({
+        type: 'fx',
+        effect: 'test',
+        pos: vec(hit?.pos || move(eye(p), direction(p.yaw, p.pitch), 12)),
+      })
+      return
+    }
     if (alt || this.phase !== 'live') return
+    if (this.event?.name === 'Sidearms only' && firearms[id] && !isPistol(id))
+      return this.tell(p, 'Sidearms only event.')
+    if (p.cloakUntil > this.now) p.cloakUntil = 0
     let [name, dmg, delay, cap, count, , len] = g
     if (cap && !p.ammo[id]) {
       this.reload(p)
       return
     }
     if (cap) p.ammo[id]--
-    p.fire = this.now + delay
+    // Preserve the automatic cadence when a tick lands slightly after its deadline.
+    // Never stack overdue shots or borrow from a different weapon.
+    const late =
+      automaticGun(id) && p.lastFireWeapon === id && p.fire > 0 ? clamp(this.now - p.fire, 0, 49) : 0
+    p.fire = this.now + delay - (this.now - p.fire < 50 ? late : 0)
+    p.lastFireWeapon = id
     p.shots++
     let a = this.arena,
       origin = eye(p),
@@ -750,11 +945,11 @@ export class Room {
         continue
       }
       impacts.push([vec(hit.pos), vec(hit.normal), !!v])
-      if (obj?.key?.startsWith('glass') && p.role !== 'Jester') {
+      if (obj?.key?.startsWith('glass') && !harmless(p)) {
         a.toggle(obj.key, true)
         this.broadcast({ type: 'fx', effect: 'glass', pos: vec(hit.pos) })
       }
-      if (v?.alive && p.role !== 'Jester') {
+      if (v?.alive && !harmless(p)) {
         hitAny = true
         if (id === 'newton_launcher') {
           v.boost = move(point(0, 5, 0), d, 23)
@@ -782,7 +977,7 @@ export class Room {
             a.sight(eye(w), up(v, 1))
           )
             w.threats.set(p.id, this.now + 23000)
-      } else if (obj?.rb && p.role !== 'Jester')
+      } else if (obj?.rb && !harmless(p))
         obj.rb.applyImpulse(move(point(0, 0, 0), d, id === 'newton_launcher' ? 150 : 7), true)
     }
     if (hitAny) {
@@ -794,13 +989,24 @@ export class Room {
       (q) => !quiet || distance(q, p) < 9 || q.id === p.id,
     )
   }
+  botWants(p, l) {
+    if (expandedGear[l.item]?.kind === 'grenade')
+      return !harmless(p) && !p.inv.some((id) => expandedGear[id]?.kind === 'grenade')
+    if (!firearms[l.item] || p.inv.includes(l.item)) return false
+    const old = p.inv.find((id) => firearms[id] && isPistol(id) === isPistol(l.item))
+    if (!old) return true
+    // During pistols-only rounds, a stronger sidearm is worth replacing the starter.
+    return (
+      this.mod === mutations[3] && isPistol(l.item) && firearms[l.item].damage > firearms[old].damage
+    )
+  }
   bot(p) {
     const now = this.now,
       a = this.arena
     if (this.seq % 5 === Number(p.id.slice(1)) % 5 || !p.goal) {
       if (!(p.exitUntil > now) && (now > p.rethink || !p.goal || distance(p, p.goal) < 1.4)) {
         let loot = nearest(
-          this.loot.filter((l) => !p.inv.includes(l.item) && Math.abs(p.y - l.y) < 2.2),
+          this.loot.filter((l) => this.botWants(p, l) && Math.abs(p.y - l.y) < 2.2),
           p,
         )
         let found = [...a.props.values()].find(
@@ -831,10 +1037,17 @@ export class Room {
         } else if (found) p.goal = found.rb.translation()
         else if (loot && distance(p, loot) < 12 && a.sight(eye(p), up(loot, 0.34), true)) p.goal = loot
         else if (this.noise?.until > now && Math.random() < 0.55) p.goal = this.noise
-        else if (this.phase === 'live' && traitor(p.role) && Math.random() < 0.6)
+        else if (
+          this.phase === 'live' &&
+          (hostile(p.role) || p.activeRole) &&
+          !harmless(p) &&
+          Math.random() < 0.6
+        )
           p.goal =
             nearest(
-              this.living.filter((q) => !apparent(q.role) && q !== p),
+              this.living.filter(
+                (q) => q !== p && (traitor(p.role) ? !apparent(q.role) : teamKey(q) !== teamKey(p)),
+              ),
               p,
             ) || (a.map.imported ? point(...pick(a.map.patrol)) : point(0, 0, 10))
         else
@@ -846,8 +1059,19 @@ export class Room {
         p.route = a.map.imported ? a.route(p, p.goal) : null
         p.rethink = now + 3000 + randomInt(3400)
       }
-      const l = nearest(this.loot, p)
-      if (l && distance(p, l) < 1.9 && a.sight(eye(p), up(l, 0.2), true)) this.take(p, l)
+      const l = nearest(
+        this.loot.filter((l) => this.botWants(p, l)),
+        p,
+      )
+      if (
+        l &&
+        this.now > (p.nextLoot || 0) &&
+        distance(p, l) < 1.9 &&
+        a.sight(eye(p), up(l, 0.2), true)
+      ) {
+        this.take(p, l)
+        p.nextLoot = this.now + 3000
+      }
       const bodies = [...a.props.values()].filter(
         (o) => o.info && !o.info.confirmed && distance(o.rb.translation(), p) < 2.6,
       )
@@ -860,14 +1084,18 @@ export class Room {
         !hit.key.startsWith('glass') &&
         this.trapEnd < now
       )
-        a.toggle(hit.key, true)
+        if (!(this.exp.locked.get(hit.key) > now)) a.toggle(hit.key, true)
       if (now > p.brain && this.phase === 'live') {
-        const bad = traitor(p.role)
+        const bad = hostile(p.role) || !!p.activeRole
         let targets = this.living.filter(
           (q) =>
             q !== p &&
-            ((bad && !apparent(q.role)) || p.threats.get(q.id) > now) &&
+            ((bad && (traitor(p.role) ? !apparent(q.role) : teamKey(q) !== teamKey(p))) ||
+              p.threats.get(q.id) > now) &&
             distance(q, p) < 38 &&
+            !this.objects.some(
+              (o) => o.type === 'smoke' && distance(o, p) + distance(o, q) < distance(p, q) + 5,
+            ) &&
             a.sight(eye(p), up(q, q.crouch ? 0.8 : 1.1)),
         )
         let target = nearest(targets, p)
@@ -906,10 +1134,21 @@ export class Room {
       jump: p.stuck > now && p.ground,
       crouch: !!(!fight && p.route?.[0]?.crouch) || (p.y < -2 && p.stuck > now),
     }
-    if (fight && now >= p.aimTime && p.role !== 'Jester') {
-      if (p.slot < 2) p.slot = 2
-      this.shoot(p, false, 0.044 + Math.random() * 0.056)
-      p.aimTime = now + 220 + randomInt(410)
+    if (fight && now >= p.aimTime && !harmless(p)) {
+      let id = p.inv[p.slot]
+      if (this.event?.name === 'Sidearms only' && !isPistol(id)) {
+        const slot = p.inv.findIndex(isPistol)
+        if (slot >= 0) this.equip(p, slot)
+        id = p.inv[p.slot]
+      }
+      if (!guns[id] || !guns[id][3] || p.slot < 2) {
+        const slot = p.inv.findIndex((id) => firearms[id] && !isPistol(id))
+        this.equip(p, slot >= 0 ? slot : 2)
+        id = p.inv[p.slot]
+      }
+      this.shoot(p, false, 0.035 + Math.random() * 0.045)
+      p.aimTime =
+        now + Math.max(guns[id]?.[2] || 220, firearms[id]?.automatic ? 130 : 230) + randomInt(210)
     }
   }
   control(p, m) {
@@ -918,7 +1157,11 @@ export class Room {
     if (m.type === 'lobby' && p.id === this.host && this.phase !== 'lobby') return this.lobby()
     if (m.type === 'voice') {
       p.voice =
-        m.mode === 'radio' && p.alive && traitor(p.role) ? 'radio' : m.mode === 'talk' ? 'talk' : ''
+        m.mode === 'radio' && p.alive && traitor(p.role) && this.event?.name !== 'Silent radios'
+          ? 'radio'
+          : m.mode === 'talk'
+            ? 'talk'
+            : ''
       p.voiceTime = this.now
       return
     }
@@ -945,7 +1188,7 @@ export class Room {
       if (Number.isSafeInteger(m.inputId) && m.inputId > 0) p.inputId = m.inputId
       if (m.jump && !p.input.jump && (p.alive || p.possess)) p.jumpBuffer = 3
       p.input = {
-        aim: !!m.aim && zoomable(p.inv[p.slot]),
+        aim: !!m.aim && !p.holstered && zoomable(p.inv[p.slot]),
         f: clamp(m.f, -1, 1),
         s: clamp(m.s, -1, 1),
         lean: clamp(m.lean, -1, 1),
@@ -955,6 +1198,15 @@ export class Room {
         rotate: !!m.rotate,
       }
       return
+    }
+    if (m.type === 'ability' && this.phase === 'live' && this.now >= (p.nextAbilityMessage || 0)) {
+      p.nextAbilityMessage = this.now + 300
+      return this.exp.ability(p, typeof m.guess === 'string' ? m.guess.slice(0, 32) : undefined)
+    }
+    if (m.type === 'vote' && this.phase === 'live') return this.exp.voteAs(p, m.yes)
+    if (m.type === 'share' && this.phase === 'live' && this.now >= (p.action || 0)) {
+      p.action = this.now + 600
+      return this.exp.transfer(p)
     }
     if (!p.alive) {
       if (m.type === 'possess' && this.now > (p.lastGhost || 0) + 250) {
@@ -968,6 +1220,13 @@ export class Room {
           }
         }
       }
+      return
+    }
+    if (m.type === 'holster') {
+      p.holstered = !p.holstered
+      this.arena.release(p)
+      p.reload = 0
+      p.queuedShot = null
       return
     }
     if (m.type === 'slot' && Number.isInteger(m.slot)) this.equip(p, m.slot)
@@ -1045,6 +1304,7 @@ export class Room {
         if (now <= pending.expires && pending.id === p.inv[p.slot]) this.shoot(p, false, 0, pending.shot)
       }
       if (p.bot) this.bot(p)
+      this.exp.beforeMove(p)
       if (p.warp && now >= p.warp) {
         p.warp = 0
         p.rb.setTranslation(up(p.mark, p.crouch ? 0.61 : 0.89), true)
@@ -1087,13 +1347,15 @@ export class Room {
         if (p.alive) this.damage(p, p, 500, 'Jihad bomb', true)
       }
       if (p.inv.includes('radar') && now >= p.radar) {
-        this.pulse(
-          p,
-          this.living.filter((q) => q !== p),
-        )
+        this.pulse(p, [
+          ...this.living.filter((q) => q !== p),
+          ...this.objects.filter((o) => o.type === 'decoy'),
+        ])
         p.radar = now + 30000
       }
     }
+    this.exp.tick()
+    if (this.phase === 'post') return
     for (let b of [...this.objects]) {
       if (b.type === 'bomb' && now >= b.end) {
         this.explode(b, this.players.get(b.owner), 15, 'C4 charge')
@@ -1104,7 +1366,8 @@ export class Room {
         if (b.tripped && near.some((p) => good(p.role))) {
           this.explode(b, this.players.get(b.owner), 9, 'Sabotage')
           this.objects.splice(this.objects.indexOf(b), 1)
-        } else if (this.mod !== mutations[1]) for (let p of near) p.hp = Math.min(100, p.hp + 4)
+        } else if (this.mod !== mutations[1])
+          for (let p of near) p.hp = Math.min(p.maxHp || 100, p.hp + 4)
       }
     }
     a.step(now)
@@ -1113,6 +1376,7 @@ export class Room {
   frame() {
     const frame = {
       type: 'state',
+      event: this.event || null,
       seq: this.seq,
       code: this.code,
       host: this.host,
@@ -1127,7 +1391,16 @@ export class Room {
             props: this.arena.snapshot(),
             panels: { ...this.arena.open },
             loot: this.loot,
-            devices: this.objects.map(({ x, y, z, type, id, end }) => ({ x, y, z, type, id, end })),
+            devices: this.objects.map(({ x, y, z, type, id, end, item, dir }) => ({
+              x,
+              y,
+              z,
+              type: type === 'death_station' ? 'station' : type,
+              id,
+              end,
+              ...(item ? { item } : {}),
+              ...(dir !== undefined ? { dir } : {}),
+            })),
             trap: this.trapEnd,
             tested: this.tested,
             result: this.result,
@@ -1146,35 +1419,57 @@ export class Room {
           lean: q.lean,
           speed: q.moving,
           airborne: !q.ground,
-          held: q.inv[q.slot],
+          held: q.holstered ? 'holstered' : q.inv[q.slot],
           flash: q.flash,
-          hidden: q.hidden,
+          hidden: q.hidden || q.cloakUntil > this.now,
+          cloaked: q.cloakUntil > this.now,
+          shell: !!q.propShell,
           emote: q.emoting > this.now ? q.emote : -1,
         })
       shared.set(q.id, unit)
     }
-    frameUnits.set(frame, shared)
+    const all = this.all
+    const humans = all.filter((q) => !q.bot)
+    const silent = this.event?.name === 'Silent radios'
+    const glitches = this.settings.expanded ? all.filter((q) => q.alive && q.role === 'Glitch') : []
+    const blocked = new Set(
+      all.filter((q) => silent || glitches.some((g) => distance(g, q) < 7)).map((q) => q.id),
+    )
+    frameUnits.set(frame, { shared, all, humans, blocked })
     return frame
   }
   snapshot(p, base = this.frame()) {
     const active = !!this.arena,
       post = this.phase === 'post',
       radio = traitor(p.role) && p.alive
-    const shared = frameUnits.get(base)
-    const roster = this.all.map((q) => {
+    const { shared, all, humans, blocked } = frameUnits.get(base)
+    const radioBlocked = (q) => blocked.has(q.id)
+
+    const roster = all.map((q) => {
       let publicRole =
         post || q === p || q.confirmed || (!p.alive && active)
           ? q.role
-          : q.role === 'Detective'
-            ? 'Detective'
+          : publicBadge(q) ||
+              this.event?.name === 'Public badges' ||
+              this.event?.name === 'Everyone investigated'
+            ? this.event?.name === 'Everyone investigated'
+              ? q.role
+              : detective(q.role)
+                ? q.role
+                : 'Detective'
             : ''
       let state = q.alive ? 'Alive' : q.confirmed || !p.alive || post ? 'Confirmed dead' : 'MIA'
-      let ally = radio && apparent(q.role) && q !== p
+      let ally =
+        ((radio && apparent(q.role)) ||
+          (['monster', 'hive'].includes(faction(p.role)) && faction(p.role) === faction(q.role))) &&
+        q !== p
       let voice =
-        (this.phase === 'lobby' || post || q.alive === p.alive) && (q.voice !== 'radio' || radio)
+        (this.phase === 'lobby' || post || q.alive === p.alive) &&
+        (q.voice !== 'radio' || (radio && !radioBlocked(q) && !radioBlocked(p)))
           ? q.voice
           : ''
       let unit = { ...shared.get(q.id), voice, role: publicRole, state, ally }
+      if (q.cloakUntil > this.now && p.alive && q !== p && !ally) delete unit.pos
       return unit
     })
     const me = active
@@ -1183,6 +1478,9 @@ export class Room {
           role: p.role,
           alive: p.alive,
           hp: p.hp,
+          maxHp: p.maxHp || 100,
+          holstered: !!p.holstered,
+          ability: this.exp.state(p),
           inv: p.inv.slice(),
           motion: [
             p.ack,
@@ -1205,9 +1503,12 @@ export class Room {
           boom: p.boom,
           taunt: p.taunt,
           pulses: p.pulsed > this.now ? p.pulses : [],
-          radio: radio
-            ? this.humans.filter((q) => q !== p && traitor(q.role) && q.alive).map((q) => q.id)
-            : [],
+          radio:
+            radio && !radioBlocked(p)
+              ? humans
+                  .filter((q) => q !== p && traitor(q.role) && q.alive && !radioBlocked(q))
+                  .map((q) => q.id)
+              : [],
         }
       : { id: p.id }
     return { ...base, roster, me }

@@ -1,6 +1,121 @@
-# False Signal 0.12.0
+# False Signal 0.15.0
 
 An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All 20 selectable maps, the GLBs, the material maps and the interface art ship with the game.
+
+## Handling, performance & audio (v0.15.0)
+
+- Shared time-integrated acceleration/braking on authoritative and predicted movement; ADS now trades movement speed for precision (3.25 m/s instead of 4.25 m/s). Camera reacts before the next server snapshot, with improved vertical following and wall clipping. Remote players interpolate over a jitter-adaptive 65–155 ms timeline.
+- The server runs fixed 50 ms simulation ticks with at most three recovery ticks after a delay, delivering a single fresh snapshot after catch-up. Automatic shot scheduling carries short delays instead of building up timing drift; the server still validates damage, ammo, cadence and roles.
+- New weapons stream independently: loading a GLB no longer rebuilds every character, held gun and pickup. Deployed utility meshes are batched, shared model geometry survives round changes, distant character animations update less frequently, and snapshot assembly caches radio-interference checks.
+- Settings include a frame-rate limit (display refresh, 30, 60, 90, 120 or 144 FPS) and adaptive resolution. Adaptive Ultra reduces expensive ambient occlusion/bloom under sustained load. F3 shows FPS, ping and render scale. These options affect rendering only, not server game speed.
+- Three independent sound sliders (game effects, voice, map ambience), master mute, dynamic compression, bounded concurrent one-shot sounds, pitch variation on existing user-provided samples, directional footsteps/impacts and C4 countdown tones. Reload cues begin on input and cancel on switching/death. Landing and empty-magazine sounds complement the existing hit and gunfire cues.
+- Spatial effects and proximity voice are positioned in world coordinates relative to the current camera, with wall occlusion; nearby sources use HRTF and distant effects use inexpensive equal-power panning. Traitor radio, dead/lobby channels and outgoing recipient gating are preserved. The supplied gun audio is unchanged; new movement/device cues are synthesized in code rather than requiring asset downloads.
+- Test locally: `npm test`, `npm run benchmark`, `npm run test:play`, `npm run test:audio` and `npm run test:voice` (optional Chromium tests use `CHROME_PATH` if needed). Actual FPS and end-to-end voice quality depend on device, browser, network and TURN configuration.
+
+## Expanded social-deduction ruleset (v0.14.0)
+
+This release adds 69 role variants (75 total roles), 49 original equipment entries, 12 random events, additional factions, role transitions and individual objectives. All 24 regular firearms and all 20 maps from 0.13.0 remain. This is an original adaptation of the submitted feature list, not a port of the original game/mod code, exact assets, or a recreation of its balance.
+
+In the room lobby, turn on **Special roles pack**, **Expanded roles & factions**, and **Expanded gadgets & grenades**. The two expansion toggles are opt-in so existing lightweight classic matches are unchanged. Open **Configure roles and utilities** to set each new role’s selection weight (0 removes that role from random assignment, 100 means higher relative chance inside its faction) and enable/disable each new item in the shop or floor loot (innate role kits stay available so roles remain playable). Mandatory base factions cannot be disabled. The original special-role toggle still controls the core special roles. Forced solo-practice role selection ignores random assignment weight.
+
+- H: active role ability (aim first for target-specific abilities). The Guesser opens a role chooser. A dead Phantom can also use H.
+- C: role-specific credit shop. B: transfer the equipped purchased item to a targeted nearby player, including Beggar recruitment. E: interact with devices, search evidence, or collect floor equipment.
+- J / N: accept/reject an active majority vote. X: holster the current item. Mouse wheel reaches all inventory slots.
+- New HUD displays personal objective, ability cooldown, status effects, votes and active event. The Field Manual groups roles by faction and includes a Utilities catalog.
+- New devices are original procedural multi-part 3D meshes. Grenades are server-simulated moving projectiles; smoke obscures visibility, energy fields cause damage, and pulse grenades push players. Gate placement uses safe floor positions. Drones and sentries use lightweight server-side steering and line-of-sight checks. Deployment is capped at 64 devices per room and three same-type devices per owner.
+
+### Role catalog
+**Innocent:** Deputy, Doctor, Good Twin, Mercenary, Paramedic, Phantom, Revenger, Spy, Veteran, Vindicator, Astronaut, Bodyguard, Clairvoyant, Guardian, Occultist, Wrath, Sniffer, Banker, Priest.
+**Public investigators:** Marshal, Medium, Paladin, Quartermaster, Randoman, Tracker.
+**Traitor:** Assassin, Evil Twin, Impersonator, Informant, Loot Goblin, Parasite, Quack, Summoner, Taxidermist, Venom, Blocker, Hitman, Janitor.
+**Neutral objectives:** Beggar, Bodysnatcher, Clown, Cupid, Detectoclown, Faker, Guesser, Sponge, Swapper, Drunk, Old Man, Taskmaster, Amnesiac, Blight, Defector, Marker, Pharaoh.
+**Independent threats:** Independent Goblin, Arsonist, Cannibal, Killer, Heretic, Lycanthrope, Restless, Serial Killer, Hidden.
+**Monster:** Mad Scientist, Zombie, Vampire, Necromancer.
+**Hive:** Hive Mind.
+
+Classic roles: Innocent, Detective, Traitor, Jester, Hypnotist and Glitch.
+
+### Utility catalog
+- **Incendiary grenade** — Throw a temporary damaging energy field.
+- **Smoke grenade** — Throw a cloud that obscures visibility.
+- **Discombobulator** — Throw a harmless high-force pulse.
+- **Flare tool** — Erase a body’s physical evidence at close range.
+- **Signal decoy** — Deploy a false radar contact.
+- **Noise emitter** — Deploy a repeating false gunfire signal.
+- **Scene visualizer** — Privately reconstruct the death position and suspect trace.
+- **Disruption carbine** — Disorient a visible player briefly.
+- **Gravity well** — Deploy a temporary field that attracts operatives and props.
+- **Cluster charge** — Throw a charge that generates smaller energy bursts.
+- **Radiant grenade** — Throw a strong delayed energy burst.
+- **Ceiling snare** — Deploy an immobilizing proximity trap.
+- **Proximity mine** — Deploy a short-range armed trap.
+- **Beam mine** — Deploy a directional proximity trap.
+- **Pulse mine** — Deploy a short-range shock trap.
+- **Seeker drone** — Deploy a moving autonomous pulse drone.
+- **Harpoon** — Launch a short-range high-impact game projectile.
+- **Covert marksman device** — One powerful silent precision shot.
+- **Death station** — Place an imitation of a healing station.
+- **Sentry turret** — Deploy a temporary automatic enemy scanner and shooter.
+- **Disruption dart** — Temporarily disrupt the target’s controls.
+- **Burst drone** — Deploy a drone that detonates near an enemy.
+- **Skitter drone** — Deploy a fast short-range hostile drone.
+- **Swarm beacon** — Deploy two autonomous drones.
+- **Door locker** — Temporarily lock a targeted door shut.
+- **Poison dart** — Apply a timed virtual damage status.
+- **Sentinel statue** — Deploy a slow autonomous guardian that moves when unobserved.
+- **Prop disguise** — Hide your name and render a crate shell around you.
+- **Cloaking device** — Temporarily conceal your character.
+- **Decoy watch** — Feign elimination with a false body and brief cloak.
+- **Medical defibrillator** — Resuscitate a fallen friendly operative.
+- **Impact baton** — Launch a nearby operative away with a heavy pulse.
+- **Grapple launcher** — Pull yourself toward a visible solid surface.
+- **Boost pack** — Gain a short upward impulse. Recharge between uses.
+- **Air assist** — Gain an additional boost while airborne.
+- **Sprint injector** — Temporarily increase running speed.
+- **Reinforced suit** — Gain extra health and temporary resistance.
+- **Linked phase gates** — Place two nearby ground gates. Walk between them.
+- **Random event trigger** — Start a temporary random rule event.
+- **Cryo projector** — Briefly immobilize a visible operative.
+- **Stun tool** — Briefly disrupt aiming and movement.
+- **Restraint tool** — Prevent an adjacent operative from firing for a short time.
+- **Recovery unit** — Deploy a medical field that restores nearby health.
+- **Reversal field** — Briefly reflect part of incoming damage.
+- **Prop launcher** — Launch an original physics prop in the aimed direction.
+- **Signal shrine** — Place a protected objective beacon.
+- **Supply cache** — Deploy a cache another player can claim.
+- **Antidote** — Cleanse harmful status effects on a nearby operative.
+- **Protective ward** — Place a temporary resistance field.
+
+### Temporary match events
+Moon gravity · Sudden death · Dense fog · Sidearms only · Credit windfall · Public badges · Silent radios · Glass cannon · Healing pulse · Speed surge · Democracy · Everyone investigated.
+
+### Scope and differences from the brief
+
+- Role mechanics use original, browser-feasible interpretations: the portal gadget uses linked floor gates, grappling uses a directional movement impulse instead of a simulated rope, infection and banishment use role transitions/spectating, the hive shares a portion of damage, and the drone families are original procedural devices rather than imported characters. The Arsonist/Marker use abstract marks, not a real-world material system. Role cooldowns and shop balance are original.
+- The base firearms cover the conventional weapon categories; the service-rifle and LMG functions are represented by the existing M4A1/other rifles and M249 rather than duplicating proprietary models. New equipment uses procedural meshes and the existing synthesized effect bank, not new Meshy-generated meshes. The tactical knife has a limited right-click virtual throw.
+- Team victory and special role wins are handled on the server; bonus survival/bond/shrine objectives are shown in the final roster. Bodyguard/Cupid/Old Man/Pharaoh outcomes are secondary objectives. Bots pursue factions, use shared role abilities and selected gadgets, with lightweight rather than exhaustive human-like tactical planning.
+- The complete new role selection catalog, valid server-side utility actions, all maps, representative role interactions, and representative UI workflows are covered by tests. Extensive playtesting with human groups is still needed for tuning. Direct live Render service deployment has not been verified.
+
+Run **npm test** for the Node suite. Run **npm run test:expansion** with a supported Chromium executable (set CHROME_PATH if necessary) for the real WebGL role-configuration, ability and deployment flow.
+
+## Complete supplied firearm arsenal (v0.13.0)
+
+All 24 regular firearms are available in every normal round across the 20 selectable maps. The starting sidearm is the Glock 18. During preparation, press E near a weapon to pick it up. You can carry one ordinary pistol and one ordinary primary weapon, in addition to original role equipment. Picking up another gun in the same category swaps it and leaves the old magazine with the dropped weapon. Pickups of a duplicate gun can replenish a partially loaded magazine. A dead player drops their regular primary weapon. Reloading remains unlimited, as in earlier False Signal releases.
+
+| Category | Firearms |
+| --- | --- |
+| Pistols (6) | Glock 18, USP, P228, Desert Eagle, Five-SeveN, Dual Elites |
+| Shotguns (2) | M3 Super 90, XM1014 |
+| Submachine guns (5) | MAC-10, TMP, MP5, UMP45, P90 |
+| Assault rifles (6) | Galil, FAMAS, AK-47, M4A1, AUG, SG 552 |
+| Sniper rifles (4) | Scout, AWP, G3SG1, SG 550 |
+| Machine gun (1) | M249 |
+
+Every firearm has its own False Signal damage, magazine, fire interval, spread, range, recoil and reload duration. Automatic weapons fire while the left mouse button is held; all four sniper rifles support the scope. The default USP and M4A1 use their supplied unsuppressed first-person clips, and Dual Elites alternate supplied left/right firing clips. The Silenced Pistol and Golden Deagle remain distinct credit-shop equipment with their existing role rules; the ordinary USP and Desert Eagle are not those special weapons. AUG and SG 552 use standard aimed zoom, not the sniper overlay.
+
+Look in **Field manual → Arsenal** for the gun roster, magazine sizes, fire modes and reload timings. Shotgun reloads use a single gameplay reload timer with the supplied shell animation; this is not a complete shell-by-shell or original weapon-mode simulation. Model bodygroups and named clips come from the supplied pack; no external assets or game code are downloaded. This update adds firearms, not additional shields or grenade gameplay.
+
+The core assets load first. New weapon pickup, held and view assets are streamed as needed by a bounded request queue. An original False Signal generic model appears briefly if an imported model is not yet ready. When the actual model arrives, only that pickup or equipped weapon is updated. The game streams sound samples in a bounded queue and synthesizes an effect if a sample is not ready.
 
 ## Handling and performance
 
@@ -219,14 +334,14 @@ Random mutators select Low Gravity, Sudden Death, Fog of War, Pistols & Knives O
 | public/audio.js | Microphone, per-peer routing, occlusion, supplied WAV shots and reloads, synthesized fallback effects and ambience |
 | public/classic-assets.js | Textured and skinned GLB loading, independent animation mixers and fallback handling |
 | public/main.js, index.html and ui.css | Menu, locker, lobby, input and HUD |
-| public/assets | Original procedural GLBs and art, six PBR material sets, two panoramas, 26 converted classic GLBs and 37 supplied WAV effects |
+| public/assets | Original procedural GLBs and art, six PBR material sets, two panoramas, 86 converted classic GLBs and 143 supplied WAV effects |
 | render.yaml and .github/workflows/keep-alive.yml | Render Blueprint and GitHub Actions health ping |
 | scripts | Asset rebuild tools, Meshy input layers and generation task IDs |
 | test | Physics, rules, voice routing, room and network tests, plus optional browser voice verification |
 
 Meshy generated the transparent menu operative, five role icons, six material source layers and two sky source layers. A separately generated manor illustration complements the menu foreground. Meshy's operative preview and textured task did not expose a downloadable GLB. The original included GLBs use the authored multipart fallback, and remain available for fictional equipment, cosmetics and failed imported-asset loads. The generator gives characters a feet pivot, cosmetics a head socket and equipment a grip. The loader adjusts replacement assets against reference bounds. Check the forward axis and grip by hand for arbitrary replacements. Named limb groups drive walk and emote poses. The fallback uses a stylized joint-based animation system.
 
-### Supplied CS 1.6 model and audio integration (v0.10)
+### Supplied model and audio integration
 
 The provided GoldSrc studio v10 models were converted locally from the attached archive. No outside models or sound packs are downloaded at runtime. The custom maps, UI, gameplay rules, credits, roles and gadgets remain original.
 
@@ -240,9 +355,9 @@ The provided GoldSrc studio v10 models were converted locally from the attached 
 | Tactical knife, C4 charge | Knife, C4 |
 | Original head cosmetics and custom gadgets | Existing False Signal models |
 
-Each of the eight converted equipment sets includes a first-person model with original animated hands, a third-person held model and a world pickup model. The soldiers have a native skeleton, walking/running/crouching pose clips, hand sockets, headgear attachment and outfit tint. Corpse limbs follow the original physics bodies with a simplified skinned visual rather than exact native skeletal simulation. Some pose variations are blended/retargeted; not every original animation in the uploaded archive is used. The game keeps its own mechanics and timings rather than recreating the original game. 
+Each of the 28 converted equipment sets (24 regular guns, two credit-shop firearm variants, the tactical knife and C4) includes a first-person model with original animated hands, a third-person held model and a world pickup model. The soldiers have a native skeleton, walking/running/crouching pose clips, hand sockets, headgear attachment and outfit tint. Corpse limbs follow the original physics bodies with a simplified skinned visual rather than exact native skeletal simulation. Some pose variations are blended/retargeted; not every original animation in the uploaded archive is used. The game keeps its own mechanics and timings rather than recreating the original game. 
 
-37 supplied WAV effects are included and mapped to the corresponding weapons. Gunfire uses local Web Audio spatial panning for remote shots and low-pass wall occlusion; reload effects follow the game's own reload duration. Missing or undecodable samples fall back to synthesized effects. Original ambience and fictional gadget sound effects remain in place.
+All 143 supplied WAV files are included. The gameplay firing and reload samples are mapped to the corresponding weapons; some additional supplied sounds are retained but not used by the current game mechanics. Gunfire uses local Web Audio spatial panning for remote shots and low-pass wall occlusion; reload effects follow the game's own reload duration. Missing or undecodable samples fall back to synthesized effects. Original ambience and fictional gadget sound effects remain in place.
 
 The conversion is reproducible using the two original archives; Python is **not** needed to run or deploy the prebuilt game:
 
@@ -251,7 +366,7 @@ python -m pip install numpy Pillow
 python scripts/import_mdl.py /path/to/models.zip /path/to/audio.zip
 ```
 
-This importer is tuned for the supplied studio v10 files, not arbitrary models, external sequence groups, or alternate bodygroups. The source MDLs and input ZIPs are not included in the deployment archive.
+This importer is tuned for the supplied studio v10 files, not arbitrary models, external sequence groups, or alternate bodygroups. The standard firearms use original supplied view, held and pickup geometry; the GoldSrc game itself is not being recreated. The source MDLs and input ZIPs are not included in the deployment archive.
 
 The source layers contain transparency. The material builder fills them with procedural surface detail, blends boundaries and derives wrapped normal and roughness maps. Albedos are 1024 square. The two skies are 2048 by 1024. The temple also has a procedural daylight sky. No Meshy login or runtime asset API is required.
 
@@ -268,7 +383,7 @@ Optional WebP versions of large PNGs are included. The server selects them for c
 
 Run `npm test` for the Node tests. Run `npm run test:voice` with Chrome installed, or set `CHROME_PATH` to a compatible Chromium executable. The browser test uses a synthesized tone, two browser pages and a local room. It checks receipt and silence after push-to-talk is released.
 
-Run `npm run test:play` with the same Chrome setup to exercise the desktop WebGL 2 client on all three original maps. It checks the settings screen, movement, scoped aiming, one recoil event for one shot, reload, spectating, preset changes and round cleanup. Run `npm run test:maps` with the same browser setup to load all 17 imported map selections and check the renderer. The Node suite also tests 16-player starts, ground support, gated traitor rooms, testers, traps and panels on every imported selection. The browser tests use development dependencies.
+Run `npm run test:play` with the same Chrome setup to exercise the desktop WebGL 2 client on all three original maps. It checks the settings screen, movement, scoped aiming, one recoil event for one shot, reload, spectating, preset changes and round cleanup. Run `npm run test:maps` with the same browser setup to load all 17 imported map selections and check the renderer. The Node suite also tests 16-player starts, ground support, gated traitor rooms, testers, traps and panels on every imported selection. Run `npm run test:arsenal` to exercise all 24 converted guns, including pickup and held models, animation clips, selected weapon firing, reloading and scope controls. The browser tests use development dependencies.
 
 Run `npm run benchmark` to replay six seconds of deterministic preparation movement with 16 players on Blackwood Manor. It compares each recipient’s reconstructed state with the full JSON snapshot for all 1,920 deliveries. It reports uncompressed JSON payload sizes. WebSocket framing, voice, transport overhead and gameplay events are excluded. During play the server simulates and syncs at 20 Hz, sends recipients only changed state between full refreshes and falls back to a fresh snapshot after a missing baseline. Lobby and results updates run at 5 Hz.
 
