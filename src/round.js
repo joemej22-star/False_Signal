@@ -1,4 +1,7 @@
+import { validSkin } from '../public/skins.js'
+import { sprayFor, sprayIndex } from '../public/combat-extra.js'
 import { Expansion, augmentRoles } from './expansion.js'
+import { tacticalIds, isTactical, smokeObscures } from '../public/grenades.js'
 import {
   expandedRoles,
   expandedGear,
@@ -79,6 +82,7 @@ const publicInfo = (p) => ({
   name: p.name,
   color: p.color,
   hat: p.hat,
+  skin: p.skin || '',
   bot: p.bot,
   ping: p.ping,
 })
@@ -145,6 +149,7 @@ export class Room {
       id,
       bot,
       name,
+      skin: validSkin(profile.skin),
       karma: 1000,
       ping: 0,
       hat: Math.floor(clamp(profile.hat, 0, hats.length - 1)),
@@ -261,6 +266,7 @@ export class Room {
     this.end = this.now + this.settings.prep * 1000
     this.mod = this.settings.mutators ? pick(mutations) : ''
     this.arena = new Arena(this.settings.map, this.mod === mutations[0])
+    if (this.mod === 'Heavy Gravity') { this.arena.gravity = -28; this.arena.w.gravity = point(0, -28, 0) }
     this.objects = []
     this.events = []
     this.wires = 0
@@ -289,7 +295,7 @@ export class Room {
         input: {},
         hp: this.mod === mutations[1] ? 1 : 100,
         credits: 0,
-        inv: ['magnet', 'crowbar', 'pistol'],
+        inv: ['magnet', 'crowbar', 'pistol', ...tacticalIds.filter((id) => equipmentAllowed(this.settings, id))],
         ammo: { pistol: guns.pistol[3] },
         slot: 2,
         reload: 0,
@@ -298,6 +304,9 @@ export class Room {
         emoting: 0,
         flash: false,
         holstered: false,
+        ride: 0,
+        sprayCount: 0,
+        sprayAt: 0,
         words: '',
         lastCall: 0,
         scan: 0,
@@ -336,6 +345,7 @@ export class Room {
       this.arena.spawn(p, point(x, y + 0.03, z))
     })
     this.arena.w.step()
+    this.spawnVehicles()
   }
   armory() {
     const a = this.arena,
@@ -384,7 +394,7 @@ export class Room {
       .slice(0, Math.max(required, m.loot.length))
       .map((p, id) => ({ ...p, id, item: allowed[id % allowed.length] }))
     if (this.settings.expandedGear)
-      for (const id of ['incendiary', 'smoke', 'discombobulator']) {
+      for (const id of ['incendiary', ...tacticalIds, 'discombobulator']) {
         if (!equipmentAllowed(this.settings, id)) continue
         const at = candidates.find(
           (p) =>
@@ -497,6 +507,8 @@ export class Room {
     if (!p.inv[slot]) return
     if (p.holstered) p.holstered = false
     if (slot === p.slot) return
+    this.clearShell(p)
+    p.sprayCount = 0; p.sprayAt = 0
     this.arena.release(p)
     p.slot = slot
     p.lastFireWeapon = null
@@ -504,7 +516,9 @@ export class Room {
     p.input.aim = false
     p.reload = 0
   }
+  clearShell(p) { if (p.propShell) { p.propShell = false; p.hidden = false } }
   useUp(p, id) {
+    this.clearShell(p)
     p.inv = p.inv.filter((k) => k !== id)
     p.slot = Math.min(2, p.inv.length - 1)
     p.holstered = false
@@ -530,7 +544,9 @@ export class Room {
     if (n <= 0 || !v.alive || this.phase !== 'live') return
     if (!instant && v.inv.includes('armor')) n *= 0.65
     if (!instant && k && k !== v && this.settings.karma) n *= Math.max(0.4, k.karma / 1000)
+    const dealt = Math.min(v.hp, Math.ceil(n))
     v.hp = Math.max(0, v.hp - Math.ceil(n))
+    if (k && k !== v && k.alive && (this.mod === 'Vampiric Hits' || this.event?.name === 'Vampiric hits')) this.exp.heal(k, Math.ceil(dealt * 0.25))
     v.wounds = this.now
     if (k && k !== v) {
       v.threats.set(k.id, this.now + 26000)
@@ -545,6 +561,8 @@ export class Room {
     let seen = this.living.filter(
       (q) => q !== v && q !== k && distance(v, q) < 32 && this.arena.sight(eye(q), eye(v)),
     )
+    this.exitVehicle(v)
+    this.clearShell(v)
     v.alive = false
     v.queuedShot = null
     v.jumpBuffer = 0
@@ -675,7 +693,45 @@ export class Room {
       a,
     )
   }
+  spawnVehicles() {
+    this.vehicles = []
+    const a = this.arena, m = a.map
+    const candidates = [...m.patrol, ...m.spawns]
+    for (const xyz of candidates) {
+      if (this.vehicles.length >= 2) break
+      const center = point(...xyz)
+      if (this.living.some(p => distance(p, center) < 3) ||
+          this.vehicles.some(v => distance(v, center) < 8) || m.switches.some(sw => distance(sw, center) < 5)) continue
+      const floor = a.ray(up(center, 1.1), point(0, -1, 0), 3, null)
+      if (!floor || floor.normal.y < 0.7) continue
+      const at = up(floor.pos, 0.04)
+      if (Array.from({length: 8}, (_,i) => direction(i * Math.PI / 4)).some(d =>
+        a.ray(up(at, 0.6), d, 1.4, null))) continue
+      this.vehicles.push({...at, id: -(this.vehicles.length + 1), type: 'vehicle',
+        item: this.vehicles.length ? 'cart' : 'buggy', dir: 0, driver: '', end: 0})
+    }
+  }
+  enterVehicle(p, vehicle) {
+    if (vehicle.driver) return this.tell(p, 'Vehicle occupied.')
+    if (!p.alive || p.cuffedUntil > this.now || p.bot || distance(p, vehicle) > 3) return
+    if (!this.exp.teleport(p, vehicle)) return
+    this.clearShell(p)
+    p.ride = vehicle.id
+    vehicle.driver = p.id
+    p.queuedShot = null
+    p.reload = 0
+    this.tell(p, 'W/S throttle · A/D steer · E exit')
+  }
+  exitVehicle(p, notify = false) {
+    if (!p.ride) return
+    const vehicle = this.vehicles?.find(o => o.driver === p.id)
+    if (vehicle) vehicle.driver = ''
+    p.ride = 0
+    p.vx = p.vz = 0
+    if (notify) this.tell(p, 'Vehicle exited.')
+  }
   interact(p) {
+    if (p.ride) return this.exitVehicle(p, true)
     let a = this.arena,
       item = p.inv[p.slot],
       hit = a.aim(p, item === 'binoculars' ? 95 : 3.35)?.obj
@@ -741,6 +797,8 @@ export class Room {
         return
       }
     }
+    const nearVehicle = this.target(p, this.vehicles.map(v => ({...v, y:v.y+0.65})), 3)
+    if (nearVehicle) return this.enterVehicle(p, this.vehicles.find(v => v.id === nearVehicle.id))
     let l = nearest(this.loot, p)
     if (l && distance(l, p) < 2.6 && a.sight(eye(p), up(l, 0.4), true)) this.take(p, l)
   }
@@ -748,7 +806,6 @@ export class Room {
     if (!p.alive || !this.loot.includes(l)) return
     if (expandedGear[l.item]?.kind === 'grenade') {
       if (
-        !this.settings.expandedGear ||
         !equipmentAllowed(this.settings, l.item) ||
         p.inv.includes(l.item) ||
         p.inv.length >= 16
@@ -797,7 +854,20 @@ export class Room {
     if (wire === b.wire) this.disarm(p, b)
     else b.end = this.now + 500
   }
-  explode(origin, owner, r, why) {
+  barrelHit(o, owner, damage, depth = 0) {
+    if (!this.arena.props.has(o.id) || o.kind !== 'explosive_barrel' || damage <= 0) return false
+    o.barrelHp = (o.barrelHp ?? 45) - damage
+    if (o.barrelHp > 0) return false
+    const at = {...o.rb.translation()}
+    for (const p of this.all) {
+      if (p.holding === o.id) this.arena.release(p)
+      if (p.possess === o.id) this.arena.unhaunt(p)
+    }
+    this.arena.removeProp(o)
+    this.explode(at, owner, 6.5, 'Explosive barrel', depth + 1)
+    return true
+  }
+  explode(origin, owner, r, why, depth = 0) {
     this.broadcast({ type: 'fx', effect: 'blast', pos: vec(origin) })
     for (let v of this.living) {
       let d = distance(origin, up(v, 0.72))
@@ -810,9 +880,15 @@ export class Room {
           why,
         )
     }
-    for (let o of this.arena.props.values())
-      if (distance(origin, o.rb.translation()) < r)
-        o.rb.setLinvel(move(point(0, 6, 0), move(o.rb.translation(), origin, -1), 1.75), true)
+    for (let o of [...this.arena.props.values()]) {
+      if (!this.arena.props.has(o.id)) continue
+      const d = distance(origin, o.rb.translation())
+      if (d >= r) continue
+      if (depth < 12 && d < r * 0.8 && o.kind === 'explosive_barrel' &&
+          this.arena.sight(up(origin, 0.25), o.rb.translation(), true) &&
+          this.barrelHit(o, owner, 80 * (1 - d / r), depth)) continue
+      o.rb.setLinvel(move(point(0, 6, 0), move(o.rb.translation(), origin, -1), 1.75), true)
+    }
   }
   gadget(p, id, alt) {
     let a = this.arena,
@@ -822,7 +898,7 @@ export class Room {
       else if (!alt && ob?.rb && !ob.owner && !ob.ghost) {
         p.holding = ob.id
         ob.owner = p.id
-      }
+      } else if (!alt) this.tell(p, 'Aim at an unoccupied movable prop.')
       return
     }
     if (this.phase !== 'live') return
@@ -834,13 +910,21 @@ export class Room {
         this.pulse(p, [k])
         this.tell(p, 'DNA trace locked for 5 seconds.')
       } else this.tell(p, 'No live trace. Aim at a body or approach a charge.')
-    } else if (id === 'defib' && ob?.info && p.role === 'Hypnotist') this.revive(p, ob)
-    else if (id === 'defuser' && device?.type === 'bomb') this.disarm(p, device)
-    else if (id === 'binoculars' && ob?.info) this.identify(p, ob)
+    } else if (id === 'defib') {
+      if (ob?.info && p.role === 'Hypnotist') this.revive(p, ob)
+      else this.tell(p, 'Aim at a valid corpse to revive.')
+    } else if (id === 'defuser') {
+      if (device?.type === 'bomb') this.disarm(p, device)
+      else this.tell(p, 'Approach an armed C4 charge.')
+    } else if (id === 'binoculars') {
+      if (ob?.info) this.identify(p, ob)
+      else this.tell(p, 'Aim at a corpse to identify it remotely.')
+    }
     else if (id === 'disguiser') {
       p.hidden = !p.hidden
       this.tell(p, p.hidden ? 'Identity masked.' : 'Identity visible.')
-    } else if (id === 'poltergeist' && ob?.rb) {
+    } else if (id === 'poltergeist') {
+      if (!ob?.rb) return this.tell(p, 'Aim at a movable physics prop.')
       ob.curse = this.now + 200
       this.tell(p, 'Prop haunted.')
     } else if (id === 'teleporter') {
@@ -850,7 +934,8 @@ export class Room {
       } else if (p.mark && !p.warp) p.warp = this.now + 1100
       else this.tell(p, 'Right-click on solid ground to set an anchor.')
     } else if (id === 'c4_bomb' || id === 'health_station') {
-      if (!p.ground) return
+      if (!p.ground) return this.tell(p, 'Stand on solid ground to deploy.')
+      if (this.objects.length >= 64) return this.tell(p, 'Too many active devices.')
       this.objects.push({
         ...up(p, 0.03),
         id: ++this.wires,
@@ -881,17 +966,19 @@ export class Room {
     }
   }
   reload(p) {
+    if (p.ride) return
     let id = p.inv[p.slot],
       cap = guns[id]?.[3]
     if (cap && !p.reload && p.ammo[id] < cap) {
       p.queuedShot = null
-      p.reload = this.now + (firearms[id]?.reload ?? 1350)
+      p.sprayAt = 0; p.sprayCount = 0
+      p.reload = this.now + Math.round((firearms[id]?.reload ?? 1350) * (this.mod === 'Rapid Reloads' || this.event?.name === 'Quick reloads' ? 0.55 : 1))
     }
   }
   shoot(p, alt = false, extra = 0, shot = 0) {
     let id = p.inv[p.slot],
       g = guns[id]
-    if (p.fire > this.now || p.reload || !id || p.holstered || p.cuffedUntil > this.now) return
+    if (p.ride || p.fire > this.now || p.reload || !id || p.holstered || p.cuffedUntil > this.now) return
     if (!g) {
       p.fire = this.now + 350
       return this.gadget(p, id, alt)
@@ -924,6 +1011,8 @@ export class Room {
     const late =
       automaticGun(id) && p.lastFireWeapon === id && p.fire > 0 ? clamp(this.now - p.fire, 0, 49) : 0
     p.fire = this.now + delay - (this.now - p.fire < 50 ? late : 0)
+    p.sprayCount = sprayIndex(id, p.lastFireWeapon, p.sprayAt, this.now, p.sprayCount)
+    p.sprayAt = this.now
     p.lastFireWeapon = id
     p.shots++
     let a = this.arena,
@@ -932,11 +1021,12 @@ export class Room {
       hitAny = false,
       impacts = []
     if (!quiet) this.noise = { ...up(p), until: this.now + 3500 }
-    const spread = spreadFor(id, p.moving, p.crouch, p.input.aim, !p.ground) + extra
+    const spread = (spreadFor(id, p.moving, p.crouch, p.input.aim, !p.ground) + extra) * (this.mod === 'Steady Hands' ? 0.5 : 0.75)
+    const spray = sprayFor(id, p.sprayCount)
     const jitter = () => (Math.random() - 0.5) * 2 * spread
     let headshot = false
     for (let j = 0; j < count; j++) {
-      let d = direction(p.yaw + jitter(), p.pitch + jitter()),
+      let d = direction(p.yaw + spray.yaw + jitter(), clamp(p.pitch + spray.pitch + jitter(), -1.53, 1.53)),
         hit = a.ray(origin, d, len, p)
       let obj = hit?.obj,
         v = obj?.p
@@ -977,8 +1067,10 @@ export class Room {
             a.sight(eye(w), up(v, 1))
           )
             w.threats.set(p.id, this.now + 23000)
-      } else if (obj?.rb && !harmless(p))
+      } else if (obj?.rb && !harmless(p)) {
+        if (obj.kind === 'explosive_barrel' && this.barrelHit(obj, p, dmg)) continue
         obj.rb.applyImpulse(move(point(0, 0, 0), d, id === 'newton_launcher' ? 150 : 7), true)
+      }
     }
     if (hitAny) {
       p.hits++
@@ -991,7 +1083,7 @@ export class Room {
   }
   botWants(p, l) {
     if (expandedGear[l.item]?.kind === 'grenade')
-      return !harmless(p) && !p.inv.some((id) => expandedGear[id]?.kind === 'grenade')
+      return equipmentAllowed(this.settings, l.item) && !p.inv.includes(l.item) && (isTactical(l.item) || (!harmless(p) && !p.inv.some((id) => expandedGear[id]?.kind === 'grenade' && !isTactical(id))))
     if (!firearms[l.item] || p.inv.includes(l.item)) return false
     const old = p.inv.find((id) => firearms[id] && isPistol(id) === isPistol(l.item))
     if (!old) return true
@@ -1093,15 +1185,14 @@ export class Room {
             ((bad && (traitor(p.role) ? !apparent(q.role) : teamKey(q) !== teamKey(p))) ||
               p.threats.get(q.id) > now) &&
             distance(q, p) < 38 &&
-            !this.objects.some(
-              (o) => o.type === 'smoke' && distance(o, p) + distance(o, q) < distance(p, q) + 5,
-            ) &&
+            !(p.blind?.end > now) &&
+            !smokeObscures(this.objects, eye(p), eye(q)) &&
             a.sight(eye(p), up(q, q.crouch ? 0.8 : 1.1)),
         )
         let target = nearest(targets, p)
         if (!target && bad && this.living.every((q) => apparent(q.role)))
           target = nearest(
-            this.living.filter((q) => q !== p && !traitor(q.role) && a.sight(eye(p), eye(q))),
+            this.living.filter((q) => q !== p && !traitor(q.role) && !(p.blind?.end > now) && !smokeObscures(this.objects, eye(p), eye(q)) && a.sight(eye(p), eye(q))),
             p,
           )
         if (target !== p.target) p.aimTime = now + 420 + randomInt(550)
@@ -1118,7 +1209,7 @@ export class Room {
       }
       p.prev = up(p)
     }
-    let target = p.target?.alive ? p.target : null
+    let target = p.target?.alive && !(p.blind?.end > now) && !smokeObscures(this.objects, eye(p), eye(p.target)) ? p.target : null
     const fight = target && now > p.cover && !(p.exitUntil > now),
       waypoint = p.route?.length ? p.route[0] : null
     if (waypoint && distance(waypoint, p) < 1.1) {
@@ -1135,6 +1226,7 @@ export class Room {
       crouch: !!(!fight && p.route?.[0]?.crouch) || (p.y < -2 && p.stuck > now),
     }
     if (fight && now >= p.aimTime && !harmless(p)) {
+      if (this.exp.botTactical(p, target)) { p.aimTime = now + 900; return }
       let id = p.inv[p.slot]
       if (this.event?.name === 'Sidearms only' && !isPistol(id)) {
         const slot = p.inv.findIndex(isPistol)
@@ -1224,6 +1316,7 @@ export class Room {
     }
     if (m.type === 'holster') {
       p.holstered = !p.holstered
+      if (p.holstered) this.clearShell(p)
       this.arena.release(p)
       p.reload = 0
       p.queuedShot = null
@@ -1235,6 +1328,7 @@ export class Room {
       p.lastFlash = this.now
     }
     if (m.type === 'fire') {
+      if (p.ride) return
       const id = p.inv[p.slot],
         shot = Number.isSafeInteger(m.shot) ? m.shot : 0
       // A single early click can wait for the end of the cooldown. Never shorten it.
@@ -1312,7 +1406,19 @@ export class Room {
         p.vx = p.vy = p.vz = 0
         p.jumpBuffer = p.grace = 0
       }
+      if (p.propShell && (p.holstered || p.inv[p.slot] !== 'prop_disguise')) this.clearShell(p)
+      const originalInput = p.input
+      const vehicle = p.ride && this.vehicles.find(o => o.id === p.ride && o.driver === p.id)
+      if (vehicle) {
+        vehicle.dir -= (originalInput.s || 0) * 0.085
+        p.input = { ...originalInput, drive: vehicle.item === 'buggy' ? 9 : 7, driveYaw: vehicle.dir, s: 0, aim: false, crouch: false, fast: false, jump: false, lean: 0 }
+        p.jumpBuffer = 0
+      } else if (p.ride) p.ride = 0
       let fall = a.walk(p)
+      if (vehicle) {
+        p.input = originalInput
+        Object.assign(vehicle, { x: p.x, y: p.y, z: p.z })
+      }
       if (fall > 0) this.damage(p, now - p.lastPush?.at < 4000 ? p.lastPush.p : null, fall, 'Impact')
       if (!p.alive) continue
       if (
@@ -1391,7 +1497,7 @@ export class Room {
             props: this.arena.snapshot(),
             panels: { ...this.arena.open },
             loot: this.loot,
-            devices: this.objects.map(({ x, y, z, type, id, end, item, dir }) => ({
+            devices: [...this.objects, ...this.vehicles].map(({ x, y, z, type, id, end, item, dir, driver }) => ({
               x,
               y,
               z,
@@ -1400,6 +1506,7 @@ export class Room {
               end,
               ...(item ? { item } : {}),
               ...(dir !== undefined ? { dir } : {}),
+              ...(driver ? { driver } : {}),
             })),
             trap: this.trapEnd,
             tested: this.tested,
@@ -1423,7 +1530,8 @@ export class Room {
           flash: q.flash,
           hidden: q.hidden || q.cloakUntil > this.now,
           cloaked: q.cloakUntil > this.now,
-          shell: !!q.propShell,
+          shell: q.propShell || false,
+          ride: q.ride || 0,
           emote: q.emoting > this.now ? q.emote : -1,
         })
       shared.set(q.id, unit)
@@ -1480,6 +1588,8 @@ export class Room {
           hp: p.hp,
           maxHp: p.maxHp || 100,
           holstered: !!p.holstered,
+          ride: p.ride || 0,
+          spray: p.sprayCount || 0,
           ability: this.exp.state(p),
           inv: p.inv.slice(),
           motion: [

@@ -1634,3 +1634,159 @@ button.avatar:enabled:hover {
 }
 
 .config-entry span b,.config-entry span small{text-transform:none;letter-spacing:0;font-family:Body,sans-serif}
+
+#radar {
+  position: fixed;
+  right: 16px;
+  top: 16px;
+  width: 136px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  z-index: 4;
+}
+#minimap {
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+#pingHud {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: rgba(12, 16, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+}
+#pingHud.good {
+  color: #4ade80;
+}
+#pingHud.mid {
+  color: #fbbf24;
+}
+#pingHud.bad {
+  color: #f87171;
+}
+#zoneHud {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+#chatHint {
+  position: fixed;
+  left: 16px;
+  bottom: 14px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  pointer-events: none;
+  z-index: 4;
+}
+#chatHint kbd {
+  font-family: inherit;
+  font-weight: 700;
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin: 0 2px;
+}
+#radar.expanded {
+  left: 50%;
+  top: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
+  width: min(72vmin, 440px);
+  z-index: 12;
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(8, 12, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+#radar.expanded #minimap {
+  width: min(64vmin, 400px);
+  height: min(64vmin, 400px);
+}
+#radar.expanded #zoneHud {
+  font-size: 12px;
+  padding: 4px 12px;
+}
+#radar.expanded #pingHud {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+@media (max-width: 720px) {
+  #radar {
+    right: 10px;
+    top: 10px;
+    width: 96px;
+  }
+  #minimap {
+    width: 96px;
+    height: 96px;
+  }
+  #pingHud {
+    font-size: 10px;
+  }
+}
+
+/* The flashbang covers the entire game, including scope, HUD, and name tags. */
+#grenadeFlash {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  opacity: 1;
+  z-index: 2147483647;
+  pointer-events: none;
+  transition: none;
+}
+#grenadeFlash[hidden] { display: none; }
+#inv span.tactical {
+  border-color: #7f969b88;
+  letter-spacing: 0.35px;
+  font-size: 12px;
+}
+#inv span.tactical.active {
+  border-color: #ffe4a1;
+  background: #86703aef;
+  color: #fff;
+}
+
+#game:focus { outline: none; }
+
+/* Scrollable original costume gallery; one GPU preview, static lazy-loaded tiles. */
+.skin-gallery {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px;
+  max-height: 285px; overflow-y: auto; padding: 3px; overscroll-behavior: contain;
+}
+.skin-card {
+  display: flex; flex-direction: column; align-items: stretch; text-align: left;
+  border: 1px solid rgba(149,172,192,.2); border-radius: 6px; overflow: hidden;
+  background: #121923; min-width: 0; padding: 0; color: #d2dbe4;
+}
+.skin-card[hidden] {display:none}
+.skin-card:hover, .skin-card:focus-visible {border-color: #a0b6c4}
+.skin-card.active {border-color: #fa8966; box-shadow: inset 0 0 0 1px #fa8966}
+.skin-card img, .classic-skin-card {width:100%; aspect-ratio: 4/5; object-fit: contain; background:#17202b; display:block}
+.skin-card > span:last-child {font-size: 11px; line-height:1.25; padding:7px; min-height:3em}
+.classic-skin-card {display:grid; place-items:center; color:#d5a084; font-size:30px; font-weight:700}
+#skinSearch {width:100%; min-width:0}

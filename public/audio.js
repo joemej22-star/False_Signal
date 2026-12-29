@@ -208,6 +208,44 @@ export class Comms {
       this.stream = stream
       this.source = this.ctx.createMediaStreamSource(stream)
       this.source.connect(this.mic)
+      if (this.ctx.createScriptProcessor) {
+        const proc = this.ctx.createScriptProcessor(2048, 1, 1)
+        const sink = this.ctx.createGain()
+        sink.gain.value = 0
+        proc.onaudioprocess = (ev) => {
+          if (!this.mode || !this.id) return
+          let needRelay = false
+          for (const p of this.peers.values()) {
+            if (p.relay) {
+              needRelay = true
+              break
+            }
+          }
+          if (!needRelay) return
+          const input = ev.inputBuffer.getChannelData(0)
+          const step = Math.max(1, Math.round(this.ctx.sampleRate / 16000))
+          const outLen = Math.floor(input.length / step)
+          const pcm = new Int16Array(outLen)
+          for (let i = 0; i < outLen; i++) {
+            const s = Math.max(-1, Math.min(1, input[i * step]))
+            pcm[i] = s < 0 ? s * 32768 : s * 32767
+          }
+          const bytes = new Uint8Array(pcm.buffer)
+          let bin = ''
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+          this.send({
+            type: 'voiceData',
+            mode: this.mode,
+            rate: Math.round(this.ctx.sampleRate / step),
+            data: btoa(bin),
+          })
+        }
+        this.mic.connect(proc)
+        proc.connect(sink)
+        sink.connect(this.ctx.destination)
+        this.relayProc = proc
+        this.relaySink = sink
+      }
       return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput')
     } catch {
       this.note('Microphone unavailable. Check the device and browser permission.')
@@ -217,6 +255,11 @@ export class Comms {
   stopMic() {
     this.stream?.getTracks().forEach((t) => t.stop())
     this.source?.disconnect()
+    this.relayProc?.disconnect()
+    this.relaySink?.disconnect()
+    if (this.relayProc) this.relayProc.onaudioprocess = null
+    this.relayProc = null
+    this.relaySink = null
     this.stream = null
     this.source = null
     this.level = 0
@@ -586,20 +629,41 @@ export class Comms {
     pc.ontrack = (e) => {
       let stream = e.streams[0] || new MediaStream([e.track])
       p.source?.disconnect()
-      p.audio?.pause()
+      if (p.audio) {
+        p.audio.pause()
+        p.audio.srcObject = null
+      }
       p.audio = new Audio()
+      p.audio.autoplay = true
+      p.audio.playsInline = true
       p.audio.muted = true
       p.audio.srcObject = stream
       p.audio.play().catch(() => {})
       p.source = c.createMediaStreamSource(stream)
       p.source.connect(p.eq)
+      if (c.state === 'suspended') c.resume?.().catch(() => {})
     }
     const signal = (signal) => this.send({ type: 'signal', to: id, signal })
     pc.onicecandidate = (e) => {
       if (e.candidate) signal({ candidate: e.candidate.toJSON() })
     }
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') this.note('Voice link failed. A TURN relay may be needed.')
+      if (pc.connectionState === 'connected') {
+        p.restarted = false
+        p.relay = false
+      } else if (pc.connectionState === 'failed') {
+        p.relay = true
+        if (this.id < id && !p.restarted) {
+          p.restarted = true
+          ;(async () => {
+            pc.restartIce?.()
+            await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }))
+            signal({ description: pc.localDescription })
+          })().catch(() => this.note('Using server relay for voice chat.'))
+        } else {
+          this.note('Using server relay for voice chat.')
+        }
+      }
     }
     this.peers.set(id, p)
     if (this.id < id)
@@ -629,6 +693,27 @@ export class Comms {
     } catch {
       this.note('Voice negotiation interrupted.')
     }
+  }
+  receiveRelay({ from, data, rate }) {
+    if (!this.id || !this.enabled || !this.ctx || !data) return
+    const p = this.peers.get(from)
+    if (!p || p.pc.connectionState === 'connected') return
+    if (this.ctx.state === 'suspended') this.ctx.resume?.().catch(() => {})
+    const bin = atob(data)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const pcm = new Int16Array(bytes.buffer)
+    if (!pcm.length) return
+    const buf = this.ctx.createBuffer(1, pcm.length, rate)
+    const ch = buf.getChannelData(0)
+    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768
+    const src = this.ctx.createBufferSource()
+    src.buffer = buf
+    src.connect(p.eq)
+    const now = this.ctx.currentTime
+    const start = Math.max(p.relayTime || now, now)
+    src.start(start)
+    p.relayTime = start + buf.duration
   }
   update(state, blocked) {
     this.state = state
@@ -700,6 +785,7 @@ export class Comms {
           (!remoteRadio || me.radio?.includes(id)) &&
           (!other.cloaked || global || other.pos),
         distance = 0
+      if (audible && c.state === 'suspended') c.resume?.().catch(() => {})
       if (!audible && p.listening === false) continue
       p.listening = !!audible
       if (audible && !global && self?.pos && other.pos) {

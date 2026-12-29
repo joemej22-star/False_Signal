@@ -108,6 +108,12 @@ export function classicWeapon(id, mode) {
   if (!classicAvailable(mode, id)) requestClassic(mode, id)
   return classicAsset(mode, id)
 }
+export function preloadClassicCharacter(det = false) {
+  const id = det ? 'detective' : 'operative'
+  return getManifest()
+    .then(m => m.characters?.[id] ? request('character/' + id, m.characters[id], true) : null)
+    .catch(() => null)
+}
 export function classicCharacter(det) {
   return classicAsset('character', det ? 'detective' : 'operative')
 }

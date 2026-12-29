@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto'
+import { tacticalGrenades as TG, tacticalIds, isTactical } from '../public/grenades.js'
 import {
   expandedRoles as R,
   expandedGear as G,
@@ -122,6 +123,8 @@ export class Expansion {
       maxHp: 100,
       portalAt: 0,
       gearReady: {},
+      blind: null,
+      nextTactical: this.r.now + 12000 + randomInt(11000),
       converted: false,
     })
   }
@@ -787,12 +790,16 @@ export class Expansion {
     const r = this.r,
       d = direction(p.yaw, p.pitch),
       origin = eye(p),
-      pos = move(origin, d, 0.5)
+      hit = r.arena.ray(origin, d, 0.5, p),
+      pos = hit ? move(hit.pos, hit.normal, 0.13) : move(origin, d, 0.5)
     const obj = this.place(p, 'projectile', 2500, false, pos)
-    if (!obj) return false
+    if (!obj) return this.say(p, 'Too many active devices. Try again shortly.')
     obj.item = id
-    obj.vel = move(point(0, 3.5, 0), d, 12)
-    obj.end = r.now + 1600
+    obj.vel = move(point(0, 3.5, 0), d, isTactical(id) ? 15 : 12)
+    obj.end = r.now + (TG[id]?.fuse ?? 1600)
+    obj.thrown = r.now
+    obj.pacifist = harmless(p)
+    if (isTactical(id)) p.cloakUntil = 0
     this.strip(p, id)
     return true
   }
@@ -806,6 +813,7 @@ export class Expansion {
     if (p.gearReady[id] > now) return this.say(p, 'Recharging.')
     if (
       harmless(p) &&
+      !isTactical(id) &&
       ![
         'cloak',
         'medical_defib',
@@ -819,7 +827,7 @@ export class Expansion {
       ].includes(id)
     )
       return this.say(p, 'Your role cannot use this offensive utility.')
-    if (g.kind === 'grenade') return this.throw(p, id)
+    if (g.kind === 'grenade') return !alt && equipmentAllowed(r.settings, id) && p.cuffedUntil <= now && this.throw(p, id)
     let q = this.playerTarget(p, id === 'stealth_sniper' ? 95 : 32),
       b = this.aimBody(p),
       success = false,
@@ -877,8 +885,12 @@ export class Expansion {
         break
       }
       case 'prop_disguise':
-        p.propShell = !p.propShell
-        p.hidden = p.propShell
+        if (p.propShell) r.clearShell(p)
+        else {
+          const kind = a.aim(p, 6)?.obj?.kind
+          p.propShell = ['crate', 'chair', 'barrel', 'explosive_barrel'].includes(kind) ? kind : 'crate'
+          p.hidden = true
+        }
         consume = false
         success = true
         break
@@ -1049,6 +1061,11 @@ export class Expansion {
       r.arena.gravity = -8
       r.arena.w.gravity = point(0, -8, 0)
     }
+    if (name === 'Heavy gravity') { r.arena.gravity = -28; r.arena.w.gravity = point(0, -28, 0) }
+    if (name === 'Grenade resupply') for (const q of r.living) for (const id of tacticalIds)
+      if (q.inv.length < 16 && equipmentAllowed(r.settings, id) && !q.inv.includes(id)) r.give(q, id)
+    if (name === 'Full magazines') for (const q of r.living) for (const id of q.inv)
+      if (guns[id]?.[3]) q.ammo[id] = guns[id][3]
     if (name === 'Sudden death') for (const q of r.living) q.hp = 1
     if (name === 'Credit windfall')
       for (const q of r.living)
@@ -1124,11 +1141,16 @@ export class Expansion {
       o.vel = move(o.vel, hit.normal, -1.55 * dot)
       o.vel = move(point(0, 0, 0), o.vel, 0.65)
     } else Object.assign(o, move(o, d))
+    if (o.item === 'molotov' && hit && r.now >= o.thrown + 100) o.end = r.now
     if (r.now < o.end) return
     const owner = r.players.get(o.owner)
-    if (o.item === 'smoke' || o.item === 'incendiary') {
+    if (isTactical(o.item)) {
+      this.detonateTactical(o, owner)
+      return
+    }
+    if (o.item === 'incendiary') {
       o.type = o.item
-      o.end = r.now + (o.item === 'smoke' ? 12000 : 7500)
+      o.end = r.now + 7500
       o.next = r.now
       return
     }
@@ -1152,11 +1174,69 @@ export class Expansion {
     } else r.explode(o, owner, 10, 'Radiant pulse')
     this.remove(o)
   }
+  detonateTactical(o, owner) {
+    const r = this.r, a = r.arena, now = r.now, id = o.item, config = TG[id]
+    if (!config) return
+    // Persistent areas settle on the first solid surface below the grenade.
+    if (['smoke', 'molotov', 'decoy_grenade'].includes(id)) {
+      const floor = a.ray(up(o, 0.12), point(0, -1, 0), 6, null, (c) => {
+        const ob = a.entities.get(c.handle)
+        return !ob || ob.kind === 'wall'
+      })
+      if (floor?.normal.y > 0.45) Object.assign(o, up(floor.pos, 0.12))
+    }
+    if (id === 'smoke' || id === 'molotov' || id === 'decoy_grenade') {
+      o.type = id
+      o.end = now + config.duration
+      o.next = now
+      if (id === 'molotov') this.fx('glass', o)
+      if (id === 'decoy_grenade') {
+        o.fakeWeapon = choose(['ak47', 'm4a1', 'smg'])
+        o.burstLeft = 0
+      }
+      return
+    }
+    if (id === 'he_grenade') {
+      if (o.pacifist || (owner && harmless(owner))) this.fx('blast', o)
+      else r.explode(o, owner, config.radius, 'High Explosive Grenade')
+    } else if (id === 'flashbang') {
+      this.fx('blast', o)
+      for (const p of r.living) {
+        const at = eye(p), from = up(o, 0.2), d = distance(from, at)
+        if (d >= config.radius || !a.sight(from, at, true)) continue
+        const to = norm(at, from), facing = direction(p.yaw, p.pitch)
+        const dot = to.x * facing.x + to.y * facing.y + to.z * facing.z
+        // All exposed victims get a solid-white flash; distance and direction shorten the hold.
+        const strength = Math.max(0.15, (1 - d / config.radius) * (d < 5 ? 1 : dot > 0.15 ? 1 : 0.45))
+        const full = now + Math.round(450 + 1850 * strength)
+        const end = full + Math.round(700 + 1950 * strength)
+        p.blind = {
+          full: Math.max(p.blind?.full || 0, full),
+          end: Math.max(p.blind?.end || 0, end),
+        }
+        if (p.bot) p.target = null
+      }
+    }
+    this.remove(o)
+  }
+  botTactical(p, q) {
+    const r = this.r
+    if (r.now < p.nextTactical || !p.ground || p.holstered || p.cuffedUntil > r.now || p.blind?.end > r.now) return false
+    const d = distance(p, q)
+    if (d < 9 || d > 19 || !r.arena.sight(eye(p), eye(q), true)) return false
+    p.nextTactical = r.now + 18000 + randomInt(18000)
+    if (Math.random() > 0.45) return false
+    const id = choose((p.hp < 35 ? ['smoke', 'flashbang'] : ['he_grenade', 'molotov', 'flashbang']).filter((id) => p.inv.includes(id) && equipmentAllowed(r.settings, id)))
+    if (!id) return false
+    Object.assign(p, aiming(eye(p), up(q, 1.2 + Math.max(0, d - 8) * 0.11)))
+    return this.gadget(p, id)
+  }
   deviceTick(o) {
     const r = this.r,
       now = r.now,
       a = r.arena,
       owner = r.players.get(o.owner)
+    if (o.type === 'vehicle') return
     if (o.type === 'projectile') {
       this.projectile(o)
       return
@@ -1167,6 +1247,31 @@ export class Expansion {
       return
     }
     if (o.type === 'smoke' || o.type === 'decoy' || o.type === 'supply' || o.type === 'shrine') return
+    if (o.type === 'molotov') {
+      if (now >= o.next) {
+        o.next = now + 500
+        if (!o.pacifist && !(owner && harmless(owner))) {
+          for (const q of r.living) {
+            const d = Math.hypot(q.x - o.x, q.z - o.z)
+            if (d < TG.molotov.radius && Math.abs(q.y - o.y) < 1.65 && a.sight(up(o, 0.35), up(q, 0.7), true))
+              r.damage(q, owner, d < TG.molotov.radius * 0.65 ? 16 : 11, 'Molotov')
+          }
+        }
+      }
+      return
+    }
+    if (o.type === 'decoy_grenade') {
+      if (now >= o.next) {
+        if (!o.burstLeft) o.burstLeft = 2 + randomInt(5)
+        // Same exact spatial gunshot sample pipeline as real gunfire. No shot packet,
+        // muzzle tracer, hit test, ammo, damage, or fake player identity.
+        r.broadcast({ type: 'fx', effect: 'decoy_shot', weapon: o.fakeWeapon, pos: vec(up(o, 0.3)) })
+        r.noise = { ...o, until: now + 3500 }
+        o.burstLeft--
+        o.next = now + (o.burstLeft > 0 ? 100 + randomInt(80) : 650 + randomInt(1650))
+      }
+      return
+    }
     if (o.type === 'portal') {
       const pair = r.objects.find((x) => x !== o && x.type === 'portal' && x.owner === o.owner)
       if (pair)
@@ -1305,8 +1410,8 @@ export class Expansion {
     if (r.phase !== 'live') return
     r.event = this.event
     if (this.event && now >= this.event.end) {
-      if (this.event.name === 'Moon gravity') {
-        const gravity = r.mod === mutations[0] ? -8 : -21
+      if (['Moon gravity', 'Heavy gravity'].includes(this.event.name)) {
+        const gravity = r.mod === mutations[0] ? -8 : r.mod === 'Heavy Gravity' ? -28 : -21
         r.arena.gravity = gravity
         r.arena.w.gravity = point(0, gravity, 0)
       }
@@ -1440,7 +1545,7 @@ export class Expansion {
             ].includes(id),
         )
         if (p.credits && shop.length && Math.random() < 0.4) r.buy(p, choose(shop))
-        const id = choose(p.inv.filter((id) => G[id] && (!p.gearReady[id] || p.gearReady[id] <= now)))
+        const id = choose(p.inv.filter((id) => G[id] && !isTactical(id) && (!p.gearReady[id] || p.gearReady[id] <= now)))
         if (id) {
           const q = this.near(p, 12, (other) => !same(p, other))[0]
           const offensive =
@@ -1605,7 +1710,9 @@ export class Expansion {
       objective: this.objective(p),
       ability: R[p.role]?.ability || '',
       ready: Math.max(0, Math.ceil(((p.abilityAt || 0) - now) / 1000)),
+      blind: p.alive && p.blind?.end > now ? p.blind : null,
       status: [
+        p.blind?.end > now ? 'Blinded' : '',
         p.cloakUntil > now ? 'Cloaked' : '',
         p.shieldUntil > now ? 'Protected' : '',
         p.poisonUntil > now ? 'Poisoned' : '',

@@ -156,7 +156,7 @@ test('Authoritative raycast, reload and golden shot penalties', (t) => {
   r.equip(p, 1)
   assert.equal(p.reload, 0)
   r.give(p, 'golden_deagle')
-  r.equip(p, 3)
+  r.equip(p, p.inv.indexOf('golden_deagle'))
   r.now += 2000
   r.shoot(p)
   assert.equal(p.alive, false)
