@@ -1686,6 +1686,54 @@ button.avatar:enabled:hover {
   color: #e2e8f0;
   white-space: nowrap;
 }
+#chatHint {
+  position: fixed;
+  left: 16px;
+  bottom: 14px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  pointer-events: none;
+  z-index: 4;
+}
+#chatHint kbd {
+  font-family: inherit;
+  font-weight: 700;
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin: 0 2px;
+}
+#radar.expanded {
+  left: 50%;
+  top: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
+  width: min(72vmin, 440px);
+  z-index: 12;
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(8, 12, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+#radar.expanded #minimap {
+  width: min(64vmin, 400px);
+  height: min(64vmin, 400px);
+}
+#radar.expanded #zoneHud {
+  font-size: 12px;
+  padding: 4px 12px;
+}
+#radar.expanded #pingHud {
+  font-size: 12px;
+  padding: 3px 10px;
+}
 @media (max-width: 720px) {
   #radar {
     right: 10px;

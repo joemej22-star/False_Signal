@@ -1292,10 +1292,16 @@ export class View {
     const ctx = this.hud.minimapCtx
     const canvas = this.hud.minimap
     if (!ctx || !canvas || !this.map) return
+    const expanded = !!this.minimapExpanded
+    const size = expanded ? 400 : 136
+    if (canvas.width !== size || canvas.height !== size) {
+      canvas.width = size
+      canvas.height = size
+    }
     const w = canvas.width,
       h = canvas.height,
       r = w * 0.5,
-      scale = 2.4,
+      scale = expanded ? 4.4 : 2.4,
       px = this.cam.position.x,
       pz = this.cam.position.z,
       py = this.cam.position.y
@@ -1382,14 +1388,22 @@ export class View {
         }
       }
     }
-    // North compass marker on radar rim
-    const nx = r + -rz * (r - 10)
-    const ny = r - -fz * (r - 10)
-    ctx.fillStyle = '#f87171'
+    // Cardinal compass markers (N, E, S, W) on radar rim
     ctx.font = 'bold 9px sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('N', nx, ny)
+    const cardinals = [
+      ['N', 0, -1, '#f87171'],
+      ['S', 0, 1, 'rgba(226,232,240,0.8)'],
+      ['E', 1, 0, 'rgba(226,232,240,0.8)'],
+      ['W', -1, 0, 'rgba(226,232,240,0.8)'],
+    ]
+    for (const [label, dx, dz, color] of cardinals) {
+      const cx = r + (dx * rx + dz * rz) * (r - 10)
+      const cy = r - (dx * fx + dz * fz) * (r - 10)
+      ctx.fillStyle = color
+      ctx.fillText(label, cx, cy)
+    }
     // Player FOV cone
     ctx.fillStyle = 'rgba(56,189,248,0.16)'
     ctx.beginPath()

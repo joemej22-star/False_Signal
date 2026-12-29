@@ -398,6 +398,7 @@ function reset() {
   hidden('#menu', false)
   hidden('#lobby', true)
   hidden('#feed', true)
+  hidden('#chatHint', true)
   $('#feed').innerHTML = ''
   navigate('play')
 }
@@ -898,6 +899,7 @@ function startPlay(s, imported = null) {
   hidden('#menu', true)
   hidden('#game', false)
   hidden('#hud', false)
+  hidden('#chatHint', false)
   close(false)
   release()
   $('#reveal').innerHTML = ''
@@ -931,6 +933,7 @@ function stopPlay() {
   hidden('#backdrop', false)
   hidden('#game', true)
   hidden('#hud', true)
+  hidden('#chatHint', false)
   hidden('#chat', true)
   close(false)
   clearTimeout(revealTimer)
@@ -942,6 +945,7 @@ function update(s) {
   if (s.phase === 'lobby') {
     if (inGame || renderFailed || loadingMap) stopPlay()
     hidden('#lobby', false)
+    hidden('#chatHint', false)
     lobby()
   } else {
     if (!inGame && !renderFailed && s.settings.map >= 3) {
@@ -1896,9 +1900,19 @@ document.addEventListener('keydown', (e) => {
     audio.route()
     return
   }
+  if (k === 'KeyM' && inGame && !dialog && state.phase !== 'post') {
+    e.preventDefault()
+    const radar = $('#radar')
+    if (radar && view) {
+      view.minimapExpanded = radar.classList.toggle('expanded')
+      view.drawMinimap()
+    }
+    return
+  }
   if (k === 'Enter' && !dialog && state.phase !== 'post') {
     release()
     hidden('#chat', false)
+    hidden('#feed', false)
     if (document.pointerLockElement) document.exitPointerLock()
     $('#chat').focus()
     return
