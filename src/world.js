@@ -278,7 +278,7 @@ export class Arena {
     p.stamina = clamp(p.stamina + (fast ? -1.06 : 0.64), 0, 100)
     if (p.stamina <= 1) p.winded = true
     if (p.stamina > 22) p.winded = false
-    steering(p, i, p.yaw, p.crouch, fast, p.ground, 0.05)
+    const travel = steering(p, i, p.yaw, p.crouch, fast, p.ground, 0.05)
     // A tap survives key-up between packets. Allow two ticks beyond a ledge.
     if (i.jump && !p.jumpHeld) p.jumpBuffer = 3
     p.jumpHeld = !!i.jump
@@ -305,8 +305,10 @@ export class Arena {
       p.jumpBuffer = p.grace = 0
       p.vx *= 0.75
       p.vz *= 0.75
+      travel.dx *= 0.75
+      travel.dz *= 0.75
     } else p.vy = Math.max(-34, p.vy + this.gravity * 0.05)
-    let wish = move(point(p.vx, p.vy, p.vz), p.boost)
+    let wish = move(point(travel.dx * 20, p.vy, travel.dz * 20), p.boost)
     p.boost = scl(p.boost, 0.87)
     this.driver.computeColliderMovement(
       p.col,

@@ -1,5 +1,6 @@
 // The server owns the capsule. Both sides use this in-plane motor, in metres and seconds.
 import { clamp, guns } from './rules.js'
+import { firearms } from './arsenal.js'
 
 // Some desktops report the cursor warp to or from (0,0) as movement on capture.
 // Reject only a matching two-axis jump, preserving fast turns and small raw input.
@@ -14,8 +15,9 @@ export function isCursorWarp({ movementX: x, movementY: y, clientX, clientY, scr
 }
 export const smoothing = (rate, dt) => 1 - Math.exp(-rate * dt)
 export const zoomable = (id) => id === 'binoculars' || !!guns[id]?.[3]
-export const scope = (id) => id === 'sniper' || id === 'binoculars'
+export const scope = (id) => !!firearms[id]?.scoped || id === 'binoculars'
 export const kicks = {
+  ...Object.fromEntries(Object.entries(firearms).map(([id, w]) => [id, w.kick])),
   pistol: 0.66,
   silenced_pistol: 0.48,
   golden_deagle: 1.06,
@@ -30,7 +32,7 @@ export function steering(v, input, yaw, crouch, sprint, grounded, dt) {
   const f = input.f || 0,
     s = input.s || 0,
     m = Math.hypot(f, s)
-  const scale = (crouch ? 2.15 : sprint ? 6.5 : 4.25) / Math.max(1, m)
+  const scale = (crouch ? 2.15 : input.aim ? 3.25 : sprint ? 6.5 : 4.25) / Math.max(1, m)
   const sin = Math.sin(yaw),
     cos = Math.cos(yaw)
   const x = (s * cos - f * sin) * scale,
@@ -38,15 +40,23 @@ export function steering(v, input, yaw, crouch, sprint, grounded, dt) {
   // Braking is faster than starting. In the air retain momentum, with limited steering.
   const rate = grounded ? (!m ? 42 : v.vx * x + v.vz * z < 0 ? 38 : sprint ? 17 : 26) : m ? 5.8 : 0.78
   const w = smoothing(rate, dt)
+  // Integrate the same exponential motor on server ticks and arbitrary render intervals.
+  const dx = x * dt + ((v.vx - x) * w) / rate
+  const dz = z * dt + ((v.vz - z) * w) / rate
   v.vx += (x - v.vx) * w
   v.vz += (z - v.vz) * w
   if (!m && v.vx * v.vx + v.vz * v.vz < 0.0009) v.vx = v.vz = 0
+  return { dx, dz }
 }
 export function spreadFor(weapon, speed, crouched, aiming, air = false) {
   const gun = guns[weapon]
   if (!gun || !gun[3]) return 0
   const spread = gun[5] + (crouched ? 0 : 0.009 * clamp(speed / 4.25, 0, 1.35)) + (air ? 0.011 : 0)
-  return spread * (aiming ? (weapon === 'shotgun' ? 0.9 : 0.68) : 1) * (crouched ? 0.88 : 1)
+  return (
+    spread *
+    (aiming ? (firearms[weapon]?.category === 'Shotgun' ? 0.9 : 0.68) : 1) *
+    (crouched ? 0.88 : 1)
+  )
 }
 
 // Restrict the small visual lead near walls and closed panels. This never sets game coordinates.
@@ -147,14 +157,14 @@ export class LocalMotion {
     const [ack, vx, vz] = this.motion,
       start = this.pose
     const result = { x: start[0], z: start[2], vx, vz }
-    const end = Math.min(at, this.lastAt + 92)
-    let from = this.lastAt - this.delay,
+    const end = Math.min(at, this.lastAt + clamp(100 + this.delay * 0.25, 100, 135))
+    let from = this.lastAt - Math.min(this.delay, 85),
       active = null
     const advance = (to) => {
       const dt = (to - from) / 1000
       if (dt <= 0) return
       if (active) {
-        steering(
+        const delta = steering(
           result,
           active,
           active.yaw,
@@ -163,9 +173,12 @@ export class LocalMotion {
           this.ground,
           dt,
         )
+        result.x += delta.dx
+        result.z += delta.dz
+      } else {
+        result.x += result.vx * dt
+        result.z += result.vz * dt
       }
-      result.x += result.vx * dt
-      result.z += result.vz * dt
       from = to
     }
     for (const c of this.history) {
@@ -187,9 +200,10 @@ export class LocalMotion {
       this.clip?.(this.pose, p, this.panels, this.crouch)
     }
     const dy = this.pose[1] - this.y
-    const lift = this.ground ? 0 : clamp(this.vertical * (at - this.lastAt) * 0.001, -0.26, 0.26)
+    const age = clamp((at - this.lastAt) * 0.001, 0, 0.075)
+    const lift = this.ground ? 0 : clamp(this.vertical * age - 8 * age * age, -0.45, 0.45)
     const jump = this.ground && at - this.jumpAt < 180 ? Math.min(0.19, (at - this.jumpAt) * 0.005) : 0
-    this.y += (dy + lift + jump) * smoothing(this.ground && Math.abs(dy) < 0.36 ? 19 : 37, dt)
+    this.y += (dy + lift + jump) * smoothing(this.ground && Math.abs(dy) < 0.36 ? 26 : 42, dt)
     this.stance += ((this.crouch || keys.crouch ? 1 : 1.57) - this.stance) * smoothing(22, dt)
     const last = this.history.at(-1)
     const lean = last && last.id > this.lastAck ? last.lean || 0 : this.serverLean
@@ -201,6 +215,36 @@ export class LocalMotion {
     this.z = p.z
     this.eyeY = this.y + this.stance - this.land * 0.055 * motionAmount
     return this
+  }
+}
+
+// Smooth the render timeline through irregular packet arrival without touching input latency.
+export class SnapshotClock {
+  reset() {
+    this.arrival = this.server = null
+    this.jitter = 0
+    this.delay = 65
+    this.last = 0
+  }
+  constructor() {
+    this.reset()
+  }
+  push(server, arrival) {
+    if (this.server != null && server > this.server) {
+      const gap = server - this.server
+      const variance = Math.abs(arrival - this.arrival - gap)
+      this.jitter += (Math.min(variance, 180) - this.jitter) * 0.12
+      this.delay = clamp(60 + this.jitter * 2.4, 65, 155)
+    }
+    this.server = server
+    this.arrival = arrival
+  }
+  read(now) {
+    if (this.server == null) return 0
+    return (this.last = Math.max(
+      this.last,
+      this.server + clamp(now - this.arrival, 0, this.delay + 35) - this.delay,
+    ))
   }
 }
 
@@ -221,7 +265,7 @@ export class PoseTrack {
     )
       a.length = 0
     a.push({ q, time: now })
-    if (a.length > 5) a.shift()
+    if (a.length > 8) a.shift()
   }
   read(time) {
     const a = this.samples
@@ -253,7 +297,7 @@ export class ResolutionBudget {
     this.elapsed = this.frames = this.fast = 0
     this.warmup = 1.5
   }
-  observe(dt) {
+  observe(dt, target = 60) {
     if (dt <= 0 || dt > 1) return false
     if (this.warmup > 0) {
       this.warmup -= dt
@@ -265,8 +309,12 @@ export class ResolutionBudget {
     const fps = this.frames / this.elapsed,
       old = this.scale
     this.elapsed = this.frames = 0
-    this.fast = fps > 56 ? this.fast + 1 : 0
-    if (fps < 46) this.scale = Math.max(0.65, +(this.scale - (fps < 32 ? 0.15 : 0.08)).toFixed(2))
+    this.fast = fps > Math.min(56, target * 0.94) ? this.fast + 1 : 0
+    if (fps < Math.min(46, target * 0.78))
+      this.scale = Math.max(
+        0.65,
+        +(this.scale - (fps < Math.min(32, target * 0.55) ? 0.15 : 0.08)).toFixed(2),
+      )
     else if (this.fast >= 3) {
       this.scale = Math.min(1, +(this.scale + 0.05).toFixed(2))
       this.fast = 0

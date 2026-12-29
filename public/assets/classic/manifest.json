@@ -43,6 +43,106 @@
       "view": "c4_bomb_view.glb",
       "world": "c4_bomb_world.glb",
       "held": "c4_bomb_held.glb"
+    },
+    "usp": {
+      "view": "usp_view.glb",
+      "world": "usp_world.glb",
+      "held": "usp_held.glb"
+    },
+    "p228": {
+      "view": "p228_view.glb",
+      "world": "p228_world.glb",
+      "held": "p228_held.glb"
+    },
+    "deagle": {
+      "view": "deagle_view.glb",
+      "world": "deagle_world.glb",
+      "held": "deagle_held.glb"
+    },
+    "fiveseven": {
+      "view": "fiveseven_view.glb",
+      "world": "fiveseven_world.glb",
+      "held": "fiveseven_held.glb"
+    },
+    "elite": {
+      "view": "elite_view.glb",
+      "world": "elite_world.glb",
+      "held": "elite_held.glb"
+    },
+    "xm1014": {
+      "view": "xm1014_view.glb",
+      "world": "xm1014_world.glb",
+      "held": "xm1014_held.glb"
+    },
+    "mac10": {
+      "view": "mac10_view.glb",
+      "world": "mac10_world.glb",
+      "held": "mac10_held.glb"
+    },
+    "tmp": {
+      "view": "tmp_view.glb",
+      "world": "tmp_world.glb",
+      "held": "tmp_held.glb"
+    },
+    "ump45": {
+      "view": "ump45_view.glb",
+      "world": "ump45_world.glb",
+      "held": "ump45_held.glb"
+    },
+    "p90": {
+      "view": "p90_view.glb",
+      "world": "p90_world.glb",
+      "held": "p90_held.glb"
+    },
+    "galil": {
+      "view": "galil_view.glb",
+      "world": "galil_world.glb",
+      "held": "galil_held.glb"
+    },
+    "famas": {
+      "view": "famas_view.glb",
+      "world": "famas_world.glb",
+      "held": "famas_held.glb"
+    },
+    "ak47": {
+      "view": "ak47_view.glb",
+      "world": "ak47_world.glb",
+      "held": "ak47_held.glb"
+    },
+    "m4a1": {
+      "view": "m4a1_view.glb",
+      "world": "m4a1_world.glb",
+      "held": "m4a1_held.glb"
+    },
+    "aug": {
+      "view": "aug_view.glb",
+      "world": "aug_world.glb",
+      "held": "aug_held.glb"
+    },
+    "sg552": {
+      "view": "sg552_view.glb",
+      "world": "sg552_world.glb",
+      "held": "sg552_held.glb"
+    },
+    "scout": {
+      "view": "scout_view.glb",
+      "world": "scout_world.glb",
+      "held": "scout_held.glb"
+    },
+    "g3sg1": {
+      "view": "g3sg1_view.glb",
+      "world": "g3sg1_world.glb",
+      "held": "g3sg1_held.glb"
+    },
+    "sg550": {
+      "view": "sg550_view.glb",
+      "world": "sg550_world.glb",
+      "held": "sg550_held.glb"
+    },
+    "m249": {
+      "view": "m249_view.glb",
+      "world": "m249_world.glb",
+      "held": "m249_held.glb"
     }
   },
   "sounds": {
@@ -98,6 +198,151 @@
       "sg_explode",
       "ric_metal-1",
       "ric_conc-1"
+    ],
+    "supplied": [
+      "ak47-1",
+      "ak47-2",
+      "ak47_boltpull",
+      "ak47_clipin",
+      "ak47_clipout",
+      "aug-1",
+      "aug_boltpull",
+      "aug_boltslap",
+      "aug_clipin",
+      "aug_clipout",
+      "aug_forearm",
+      "awp1",
+      "awp_clipin",
+      "awp_clipout",
+      "boltdown",
+      "clipin1",
+      "clipout1",
+      "deagle-1",
+      "deagle-2",
+      "de_clipin",
+      "de_clipout",
+      "de_deploy",
+      "dryfire_pistol",
+      "dryfire_rifle",
+      "elite_clipout",
+      "elite_deploy",
+      "elite_fire",
+      "elite_leftclipin",
+      "elite_reloadstart",
+      "elite_rightclipin",
+      "elite_sliderelease",
+      "famas-1",
+      "famas-2",
+      "famas-burst",
+      "famas_boltslap",
+      "famas_clipin",
+      "famas_clipout",
+      "famas_forearm",
+      "fiveseven-1",
+      "fiveseven_clipin",
+      "fiveseven_clipout",
+      "fiveseven_slidepull",
+      "fiveseven_sliderelease",
+      "flashbang-1",
+      "flashbang-2",
+      "g3sg1-1",
+      "g3sg1_clipin",
+      "g3sg1_clipout",
+      "g3sg1_slide",
+      "galil-1",
+      "galil-2",
+      "galil_boltpull",
+      "galil_clipin",
+      "galil_clipout",
+      "generic_reload",
+      "glock18-1",
+      "glock18-2",
+      "grenade_hit1",
+      "grenade_hit2",
+      "grenade_hit3",
+      "he_bounce-1",
+      "knife_deploy1",
+      "knife_hit1",
+      "knife_hit2",
+      "knife_hit3",
+      "knife_hit4",
+      "knife_hitwall1",
+      "knife_slash1",
+      "knife_slash2",
+      "knife_stab",
+      "m249-1",
+      "m249-2",
+      "m249_boxin",
+      "m249_boxout",
+      "m249_chain",
+      "m249_coverdown",
+      "m249_coverup",
+      "m3-1",
+      "m3_insertshell",
+      "m3_pump",
+      "m4a1-1",
+      "m4a1_boltpull",
+      "m4a1_clipin",
+      "m4a1_clipout",
+      "m4a1_silencer_off",
+      "m4a1_silencer_on",
+      "m4a1_unsil-1",
+      "m4a1_unsil-2",
+      "mac10-1",
+      "mac10_boltpull",
+      "mac10_clipin",
+      "mac10_clipout",
+      "mp5-1",
+      "mp5-2",
+      "mp5_clipin",
+      "mp5_clipout",
+      "mp5_slideback",
+      "p228-1",
+      "p228_clipin",
+      "p228_clipout",
+      "p228_slidepull",
+      "p228_sliderelease",
+      "p90-1",
+      "p90_boltpull",
+      "p90_clipin",
+      "p90_clipout",
+      "p90_cliprelease",
+      "ric_conc-1",
+      "ric_conc-2",
+      "ric_metal-1",
+      "ric_metal-2",
+      "scout_bolt",
+      "scout_clipin",
+      "scout_clipout",
+      "scout_fire-1",
+      "sg550-1",
+      "sg550_boltpull",
+      "sg550_clipin",
+      "sg550_clipout",
+      "sg552-1",
+      "sg552-2",
+      "sg552_boltpull",
+      "sg552_clipin",
+      "sg552_clipout",
+      "sg_explode",
+      "sig552-1",
+      "tmp-1",
+      "tmp-2",
+      "ump45-1",
+      "ump45_boltslap",
+      "ump45_clipin",
+      "ump45_clipout",
+      "usp1",
+      "usp2",
+      "usp_clipin",
+      "usp_clipout",
+      "usp_silencer_off",
+      "usp_silencer_on",
+      "usp_slideback",
+      "usp_sliderelease",
+      "usp_unsil-1",
+      "xm1014-1",
+      "xm1014_insertshell"
     ]
   }
 }

@@ -1,3 +1,6 @@
+import { expandedGear, detective } from './expansion.js'
+import { expandedModel } from './expansion-view.js'
+import { firearms, isPistol, isLongGun, fallbackGun } from './arsenal.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
@@ -12,6 +15,7 @@ import { importedScenery } from './imported-world.js'
 import {
   LocalMotion,
   PoseTrack,
+  SnapshotClock,
   ResolutionBudget,
   zoomable,
   scope,
@@ -20,7 +24,7 @@ import {
   smoothing,
 } from './handling.js'
 import { Impacts } from './effects.js'
-import { classicWeapon, classicVersion, makeAnimator } from './classic-assets.js'
+import { classicWeapon, classicVersion, makeAnimator, classicAvailable } from './classic-assets.js'
 // Collapse rigid subassemblies while leaving pivots and imported textured meshes intact.
 const batchCache = new Map()
 function batchObject(g, key) {
@@ -53,6 +57,7 @@ function batchObject(g, key) {
           })
     let mesh = new T.Mesh(mergeGeometries(geo), mat)
     mesh.castShadow = mesh.receiveShadow = true
+    mesh.userData.batched = true
     root.add(mesh)
     geo.forEach((x) => x.dispose())
   }
@@ -555,6 +560,7 @@ function scenery(scene, map) {
   return { blocks, panels, bulbs, sun, specks, sky, mats }
 }
 function tool(id) {
+  if (expandedGear[id]) return batchObject(expandedModel(id), 'expanded/pickup/' + id)
   const models = {
     magnet: 'magnet',
     jihad: 'c4_bomb',
@@ -564,10 +570,17 @@ function tool(id) {
     defib: 'health_station',
     sabotage: 'c4_bomb',
   }
-  let n = weaponFiles.includes(id) ? id : models[id] || 'teleporter'
-  return classicWeapon(n, 'world') || batchObject(asset(n), 'tool/' + n)
+  const classic = classicWeapon(id, 'world')
+  if (classic) return classic
+  let n = weaponFiles.includes(id) ? id : fallbackGun(id) || models[id] || 'teleporter'
+  return batchObject(asset(n), 'tool/' + n)
 }
 function equip(g, id, first) {
+  if (id === 'holstered') {
+    const empty = new T.Group()
+    g.add(empty)
+    return empty
+  }
   let legacy = classicWeapon(id, first ? 'view' : 'held')
   if (legacy && first) {
     const handle = new T.Group()
@@ -587,22 +600,26 @@ function equip(g, id, first) {
       return legacy
     }
   }
-  let w = batchObject(
-      asset(
-        weaponFiles.includes(id)
-          ? id
-          : {
-              magnet: 'magnet',
-              jihad: 'c4_bomb',
-              scanner: 'teleporter',
-              binoculars: 'teleporter',
-              poltergeist: 'newton_launcher',
-              defib: 'health_station',
-              sabotage: 'c4_bomb',
-            }[id] || 'teleporter',
-      ),
-      'held/' + id,
-    ),
+  let w = expandedGear[id]
+      ? batchObject(expandedModel(id), 'expanded/hand/' + id)
+      : batchObject(
+          asset(
+            weaponFiles.includes(id)
+              ? id
+              : fallbackGun(id) ||
+                  {
+                    magnet: 'magnet',
+                    jihad: 'c4_bomb',
+                    scanner: 'teleporter',
+                    binoculars: 'teleporter',
+                    poltergeist: 'newton_launcher',
+                    defib: 'health_station',
+                    sabotage: 'c4_bomb',
+                  }[id] ||
+                  'teleporter',
+          ),
+          'held/' + id,
+        ),
     handle = new T.Group()
   handle.add(w)
   if (first) {
@@ -611,7 +628,7 @@ function equip(g, id, first) {
     for (let i = 0; i < 3; i++)
       round(handle, 0x11161d, -0.025, -0.02 - i * 0.028, 0.001, 0.07, 0.021, 0.078)
     round(handle, 0x151f2a, 0.009, -0.092, 0.094, 0.118, 0.092, 0.12)
-    if (['shotgun', 'smg', 'sniper', 'newton_launcher'].includes(id)) {
+    if (isLongGun(id) || id === 'newton_launcher') {
       round(handle, 0x171c23, -0.026, -0.03, -0.27, 0.128, 0.116, 0.165)
       round(handle, 0x42505d, -0.134, -0.129, -0.144, 0.115, 0.13, 0.314).rotation.set(0.54, -0.73, 0)
     }
@@ -639,7 +656,7 @@ function pose(g, a, t, start = 0) {
   g.quaternion.slerp(rotation.fromArray(a, start + 3).normalize(), t)
 }
 function actor(q) {
-  let g = outfit(q.color, q.hat, q.role === 'Detective')
+  let g = outfit(q.color, q.hat, detective(q.role))
   let bones = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'].map((n) => g.getObjectByName(n))
   let outline = new T.Mesh(
     new T.CapsuleGeometry(0.356, 1.15, 5, 10),
@@ -661,9 +678,8 @@ function actor(q) {
     track: new PoseTrack(),
     elapsed: 0,
     outline,
-    det: q.role === 'Detective',
+    det: detective(q.role),
     animator: makeAnimator(g),
-    version: classicVersion,
   }
 }
 // Rotate a skinned joint toward a world-space direction, leaving its bind attachment intact.
@@ -712,13 +728,14 @@ function animate(a, q, t, dt, angles = q) {
         : q.speed > 0.5
           ? 'walk'
           : 'idle'
-    const style = ['pistol', 'silenced_pistol', 'golden_deagle'].includes(q.held)
-      ? 'pistol'
-      : ['shotgun', 'smg', 'sniper', 'newton_launcher', 'poltergeist'].includes(q.held)
-        ? 'rifle'
-        : ['tactical_knife', 'crowbar'].includes(q.held)
-          ? 'knife'
-          : 'device'
+    const style =
+      isPistol(q.held) || ['silenced_pistol', 'golden_deagle'].includes(q.held)
+        ? 'pistol'
+        : isLongGun(q.held) || ['newton_launcher', 'poltergeist'].includes(q.held)
+          ? 'rifle'
+          : ['tactical_knife', 'crowbar'].includes(q.held)
+            ? 'knife'
+            : 'device'
     a.animator.play(stance + '_' + style)
     a.animator.update(dt)
     a.g.rotation.set(q.emote === 3 ? -0.45 : 0, angles.yaw, angles.lean * 0.12, 'YXZ')
@@ -815,7 +832,8 @@ export class View {
     this.lastBulb = 0
     this.statTime = performance.now()
     this.frameCount = 0
-    this.lastRenderTime = 0
+    this.scratch = { head: V(), body: V(), delta: V(), point: V() }
+    this.clock = new SnapshotClock()
     this.handCache = new Map()
     this.kick =
       this.bounce =
@@ -888,10 +906,11 @@ export class View {
     this.scene.traverse((o) => {
       if (o.skeleton) o.skeleton.dispose()
       if (o.isInstancedMesh) o.dispose()
-      if (o.userData.classicShared) {
-        if (o.userData.classicTint) o.material.dispose()
+      if (o.userData.classicTint) {
+        o.material.dispose()
         return
       }
+      if (o.userData.classicShared || o.userData.cachedModel || o.userData.batched) return
       if (o.isMesh || o.isPoints || o.isLine) {
         o.geometry.dispose()
         o.material.dispose()
@@ -966,6 +985,9 @@ export class View {
       co.addPass(new OutputPass())
     }
     if (this.composer) {
+      const adaptive = this.options.adaptive !== false
+      this.composer.passes[1].enabled = !adaptive || this.budget.scale >= 0.85
+      this.composer.passes[2].enabled = !adaptive || this.budget.scale >= 0.7
       this.composer.setPixelRatio(ratio)
       this.composer.setSize(w, h)
     }
@@ -973,6 +995,7 @@ export class View {
   sync(s) {
     const at = performance.now()
     this.received = at
+    this.clock.push(s.now, at)
     const prev = this.s
     const players = new Map(s.roster.map((q) => [q.id, q]))
     let me = players.get(s.me.id)
@@ -997,8 +1020,8 @@ export class View {
     for (let [id, a] of this.actors)
       if (
         !players.get(id)?.pos ||
-        a.det !== (players.get(id).role === 'Detective') ||
-        a.version !== classicVersion
+        a.det !== detective(players.get(id).role) ||
+        (!a.g.userData.classic && classicAvailable('character', a.det ? 'detective' : 'operative'))
       ) {
         this.scene.remove(a.g)
         a.animator?.dispose()
@@ -1018,28 +1041,30 @@ export class View {
         this.actors.set(q.id, a)
         this.scene.add(a.g)
       }
-      if (q.held !== a.held) {
+      if (
+        q.held !== a.held ||
+        (a.g.userData.classic === 'character' &&
+          classicAvailable('held', q.held) &&
+          a.wep?.userData.classic !== 'held')
+      ) {
         if (a.wep) a.wep.removeFromParent()
         a.wep = equip(a.g, q.held, false)
         a.held = q.held
+      }
+      if (q.shell && !a.shell) {
+        a.shell = prop('crate')
+        a.shell.position.set(0, 0.46, 0)
+        a.g.add(a.shell)
+      }
+      if (a.shell) {
+        a.shell.visible = !!q.shell
+        for (const child of a.g.children) if (child !== a.shell) child.visible = !q.shell
       }
       a.tgt = q
       a.track.push(q, s.now)
     }
     const assetsChanged = this.assetVersion !== classicVersion
-    if (assetsChanged) {
-      for (const item of this.items.values()) this.scene.remove(item)
-      this.items.clear()
-      for (const hand of this.handCache.values()) {
-        hand.removeFromParent()
-        hand.animator?.dispose()
-        hand.traverse((n) => n.skeleton?.dispose())
-      }
-      this.handCache.clear()
-      this.hand = null
-      this.assetVersion = classicVersion
-      this.current = ''
-    }
+    if (assetsChanged) this.assetVersion = classicVersion
     if (prev?.props !== s.props) {
       const exist = new Set()
       for (let arr of s.props) {
@@ -1052,7 +1077,7 @@ export class View {
             limbs = []
           if (k === 'body') {
             let q = s.roster.find((p) => p.id === arr[9]) || { color: '#40505c', hat: 0 }
-            person = outfit(q.color, q.hat, q.role === 'Detective')
+            person = outfit(q.color, q.hat, detective(q.role))
             for (let name of ['leftArm', 'leftLeg', 'rightArm', 'rightLeg']) {
               let part = person.getObjectByName(name),
                 seg = new T.Group()
@@ -1105,21 +1130,51 @@ export class View {
         ...s.devices.map((d) => ({
           ...d,
           key: 'd' + d.id,
-          item: d.type === 'bomb' ? 'c4_bomb' : 'health_station',
+          item:
+            d.type === 'bomb'
+              ? 'c4_bomb'
+              : d.type === 'station'
+                ? 'health_station'
+                : d.type === 'projectile'
+                  ? d.item || 'incendiary'
+                  : d.type,
         })),
       ]
-      for (let i of items)
-        if (!this.items.has(i.key)) {
-          let g = tool(i.item)
-          if (i.type) g.scale.setScalar(i.type === 'bomb' ? 1.4 : 2.6)
+      const present = new Set(items.map((i) => i.key))
+      for (let i of items) {
+        let existing = this.items.get(i.key)
+        if (
+          existing &&
+          (existing.userData.itemId !== i.item ||
+            existing.userData.deviceType !== i.type ||
+            (classicAvailable('world', i.item) && existing.userData.classic !== 'world'))
+        ) {
+          this.scene.remove(existing)
+          this.items.delete(i.key)
+          existing = null
+        }
+        if (!existing) {
+          let g =
+            i.type && !['bomb', 'station', 'projectile'].includes(i.type)
+              ? batchObject(expandedModel(i.type, true), 'expanded/device/' + i.type)
+              : tool(i.item)
+          g.userData.itemId = i.item
+          g.userData.deviceType = i.type
+          if (i.type === 'bomb' || i.type === 'station') g.scale.setScalar(i.type === 'bomb' ? 1.4 : 2.6)
           else if (g.userData.classic === 'world') g.scale.setScalar(1.35)
           g.position.set(i.x, i.y + (i.type ? 0.34 : 0.36), i.z)
           g.userData.restHeight = g.position.y
           this.items.set(i.key, g)
           this.scene.add(g)
         }
+        const mesh = this.items.get(i.key)
+        if (i.type && mesh) {
+          mesh.position.set(i.x, i.y + (i.type === 'projectile' ? 0 : 0.34), i.z)
+          if (Number.isFinite(i.dir)) mesh.rotation.y = i.dir
+        }
+      }
       for (let [id, g] of this.items)
-        if (!items.some((i) => i.key === id)) {
+        if (!present.has(id)) {
           this.scene.remove(g)
           this.items.delete(id)
         }
@@ -1173,19 +1228,15 @@ export class View {
       this.flash.position.copy(this.cam.position)
     }
     if (!['tactical_knife', 'crowbar', 'newton_launcher'].includes(id)) this.effects.eject(this.cam)
-    this.hand?.animator?.play('fire', {
+    this.dualSide = id === 'elite' ? !this.dualSide : false
+    this.hand?.animator?.play(id === 'elite' && this.dualSide ? 'fire_alt' : 'fire', {
       loop: false,
       restart: true,
-      duration:
-        id === 'smg'
-          ? 0.13
-          : id === 'tactical_knife'
-            ? 0.52
-            : id === 'sniper'
-              ? 0.97
-              : id === 'shotgun'
-                ? 0.8
-                : 0.34,
+      duration: firearms[id]
+        ? Math.min(0.98, Math.max(0.12, (firearms[id].interval / 1000) * 0.96))
+        : id === 'tactical_knife'
+          ? 0.52
+          : 0.34,
       fade: 0.018,
     })
   }
@@ -1243,7 +1294,12 @@ export class View {
       motion = prefs.motion ?? 0.8
     this.time = now
     this.tick++
-    if (prefs.adaptive !== false && hud.overlay.hidden && !document.hidden && this.budget.observe(step))
+    if (
+      prefs.adaptive !== false &&
+      hud.overlay.hidden &&
+      !document.hidden &&
+      this.budget.observe(step, Math.min(60, prefs.fpsLimit || 60))
+    )
       this.resize()
     this.frameCount++
     if (hud.stats.hidden === !!prefs.stats) hud.stats.hidden = !prefs.stats
@@ -1268,8 +1324,7 @@ export class View {
       a = this.terrain,
       inFeed = this.cameraFeed >= 0,
       count = 0
-    const serverTime = s.now + clamp(now - this.received, 0, 80) - 65
-    const renderTime = (this.lastRenderTime = Math.max(this.lastRenderTime, serverTime))
+    const renderTime = this.clock.read(now)
     const motor = !dead && !inFeed && view.pos ? this.motion.update(now, dt, keys, motion) : null
     if (dead && this.viewMode) {
       let options = s.roster.filter((q) => q.pos && (this.viewMode !== 2 || traitor(q.role)))
@@ -1407,16 +1462,18 @@ export class View {
       g.visible = (id !== view?.id || inFeed) && this.frustum.intersectsSphere(this.bound)
       a.elapsed = Math.min(a.elapsed + dt, 0.12)
       if (!g.visible) continue
-      const head = g.position.clone().add(V(0, q.c ? 1.36 : 2.08, 0)),
-        d = orig.distanceTo(head)
-      if (d < 15 || a.elapsed >= 0.05) {
+      const head = this.scratch.head.copy(g.position)
+      head.y += q.c ? 1.36 : 2.08
+      const d = orig.distanceTo(head)
+      if (d < 9 || a.elapsed >= (d < 22 ? 0.033 : 0.067)) {
         animate(a, q, t, a.elapsed, angles)
         a.elapsed = 0
       }
       a.outline.visible = false
       if (q.hidden && !dead) continue
-      const body = head.clone().add(V(0, -0.52, 0))
-      const facing = body.clone().sub(orig).normalize().dot(dir)
+      const body = this.scratch.body.copy(head)
+      body.y -= 0.52
+      const facing = this.scratch.delta.copy(body).sub(orig).normalize().dot(dir)
       if (!q.ally && !dead && facing <= 0.955 && d >= 5 && !q.voice) continue
       const open = dead || !this.occluded(orig, body)
       a.outline.visible = !!q.ally && !open
@@ -1424,7 +1481,7 @@ export class View {
         let color = q.ally ? '#ff6558' : roles[q.role]?.[0] || '#fff'
         tag(
           head,
-          (q.voice ? '◖  ' : '') + q.name + (q.role === 'Detective' ? '  ✦' : q.ally ? '  ◆' : ''),
+          (q.voice ? '◖  ' : '') + q.name + (detective(q.role) ? '  ✦' : q.ally ? '  ◆' : ''),
           color,
         )
       }
@@ -1442,7 +1499,7 @@ export class View {
     for (let [id, o] of this.phys) {
       const d = orig.distanceTo(o.g.position)
       if (d > (dead ? 9 : view.held === 'binoculars' ? 95 : 4.3)) continue
-      const dot = o.g.position.clone().sub(orig).normalize().dot(dir)
+      const dot = this.scratch.delta.copy(o.g.position).sub(orig).normalize().dot(dir)
       if (dead && o.arr[1] !== 'body' && dot > best && !this.occluded(orig, o.g.position)) {
         this.hover = id
         best = dot
@@ -1482,11 +1539,18 @@ export class View {
           const d = Math.hypot(view.pos[0] - l.x, view.pos[1] - l.y, view.pos[2] - l.z)
           if (d < distance && !this.occluded(orig, V(l.x, l.y + 0.4, l.z))) {
             distance = d
-            control = 'E  /  Take ' + label(l.item)
+            const carried = firearms[l.item]
+              ? me.inv.find((id) => firearms[id] && isPistol(id) === isPistol(l.item))
+              : null
+            control =
+              'E  /  ' +
+              (carried && carried !== l.item ? 'Swap for ' : carried === l.item ? 'Refill ' : 'Take ') +
+              label(l.item)
           }
         }
       }
       for (const b of s.devices) {
+        if (b.type === 'projectile' || b.type === 'smoke' || b.type === 'incendiary') continue
         const pt = V(b.x, b.y + 0.25, b.z),
           d = orig.distanceTo(pt)
         if (d > 12 || this.occluded(orig, pt, 0.08)) continue
@@ -1496,10 +1560,21 @@ export class View {
           (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
         )
           control = 'E  /  Defuse charge'
+        if (
+          b.type !== 'bomb' &&
+          b.type !== 'station' &&
+          d < 2.9 &&
+          (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
+        )
+          control = 'E  /  Inspect device'
         pt.y += 0.39
         tag(
           pt,
-          b.type === 'bomb' ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's' : 'HEALTH',
+          b.type === 'bomb'
+            ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's'
+            : b.type === 'station'
+              ? 'HEALTH'
+              : label(b.type),
           b.type === 'bomb' ? '#ff6153' : '#77ffab',
         )
       }
@@ -1543,7 +1618,11 @@ export class View {
     a.specks.position.y = this.map.index === 1 ? -((t * 2) % 9) : Math.sin(t * 0.5) * 0.6
     this.flash.intensity *= Math.exp(-dt * 16)
     this.effects.update(dt)
-    if (this.quality !== 'Performance' && now - this.lastSun >= (this.quality === 'Ultra' ? 33 : 100)) {
+    if (
+      this.quality !== 'Performance' &&
+      now - this.lastSun >=
+        (this.budget.scale < 0.8 && prefs.adaptive !== false ? 170 : this.quality === 'Ultra' ? 50 : 100)
+    ) {
       a.sun.shadow.needsUpdate = true
       this.lastSun = now
     }
@@ -1559,13 +1638,18 @@ export class View {
         orig.y < 4 &&
         orig.y > 0
     this.scene.fog.color.set(gas ? 0x6fab55 : [0x546679, 0xb9d7e5, 0xebb574][this.theme])
-    this.scene.fog.density = gas
-      ? 0.27
-      : s.mod === mutations[2]
-        ? 0.079
-        : this.map.imported
-          ? 0.006
-          : [0.024, 0.027, 0.017][this.theme]
+    const smoke = s.devices.some(
+      (d) => d.type === 'smoke' && orig.distanceToSquared(V(d.x, d.y, d.z)) < 16,
+    )
+    this.scene.fog.density = smoke
+      ? 0.45
+      : gas
+        ? 0.27
+        : s.mod === mutations[2] || s.event?.name === 'Dense fog'
+          ? 0.079
+          : this.map.imported
+            ? 0.006
+            : [0.024, 0.027, 0.017][this.theme]
     this.r.autoClear = true
     if (this.quality === 'Ultra') {
       try {
@@ -1578,10 +1662,18 @@ export class View {
       }
     } else this.r.render(this.scene, cam)
     if (!inFeed && view?.pos && !scoped) {
-      if (view.held !== this.current || !this.hand) {
+      const ready = classicAvailable('view', view.held)
+      if (view.held !== this.current || !this.hand || (ready && !this.hand.userData.classicView)) {
         this.hand?.removeFromParent()
         this.current = view.held
         let hand = this.handCache.get(view.held)
+        if (hand && ready && !hand.userData.classicView) {
+          hand.removeFromParent()
+          hand.animator?.dispose()
+          hand.traverse((n) => n.skeleton?.dispose())
+          this.handCache.delete(view.held)
+          hand = null
+        }
         if (hand) {
           this.overlayScene.add(hand)
           hand.animator?.play('draw', { loop: false, restart: true, duration: 0.28, fade: 0.025 })

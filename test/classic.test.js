@@ -37,8 +37,8 @@ test('The supplied characters have textured meshes, independent skin data, movem
       assert.ok(j.animations.some((a) => a.name === name))
   }
 })
-test('All eight classic equipment sets have view, held and pickup GLBs with authored textures', () => {
-  assert.equal(Object.keys(manifest.weapons).length, 8)
+test('All 28 classic equipment sets have view, held and pickup GLBs with authored textures', () => {
+  assert.equal(Object.keys(manifest.weapons).length, 28)
   for (const [id, modes] of Object.entries(manifest.weapons)) {
     const view = glb(modes.view)
     assert.ok(view.skins[0].joints.length > 0)
@@ -59,7 +59,7 @@ test('Every sound manifest and gameplay sample resolves to an uploaded WAV', () 
     ...Object.values(classicShots).flat(),
     ...Object.values(classicReloads).flat(),
   ])
-  assert.equal(names.size, 37)
+  assert.equal(names.size, 143)
   for (const name of names) {
     const b = fs.readFileSync(path.join(assets, 'audio/cs16', name + '.wav'))
     assert.equal(b.toString('ascii', 0, 4), 'RIFF')

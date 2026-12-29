@@ -256,10 +256,22 @@ export function createServer(tls = null) {
       ws.ping()
     }
   }, 8000)
+  // Fixed 20 Hz physics with bounded recovery after a delayed event loop.
+  // Send one fresh snapshot after catch-up rather than a burst of stale frames.
+  let nextTick = Date.now() + 50
   const loop = setInterval(() => {
+    const wall = Date.now()
+    if (wall < nextTick) return
+    const ticks = Math.min(3, Math.floor((wall - nextTick) / 50) + 1)
+    if (wall - nextTick >= 150) nextTick = wall - (ticks - 1) * 50
+    const first = nextTick
+    nextTick += ticks * 50
     for (let room of rooms.values())
       try {
-        room.step(Date.now())
+        for (let i = 0; i < ticks; i++) {
+          const time = first + i * 50
+          if (time > room.now) room.step(time)
+        }
         if ((room.phase === 'lobby' || room.phase === 'post') && room.seq % 4) continue
         let base = room.frame()
         for (let p of room.humans) {
@@ -279,7 +291,7 @@ export function createServer(tls = null) {
         room.broadcast({ type: 'error', text: 'Round stopped. Returning to lobby.' })
         room.lobby()
       }
-  }, 50)
+  }, 15)
   server.on('close', () => {
     clearInterval(loop)
     clearInterval(beat)
