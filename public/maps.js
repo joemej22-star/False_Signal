@@ -1,5 +1,8 @@
 // Metres. North is negative Z. All geometry that blocks play is shared with the server.
+import { importedMaps } from './map-catalog.js'
+import { communityLayout } from './community-maps.js'
 export function layout(index) {
+  if(index>=3+importedMaps.length)return communityLayout(index,index-3-importedMaps.length)
   const manor = index === 0,
     frost = index === 1,
     temple = index === 2

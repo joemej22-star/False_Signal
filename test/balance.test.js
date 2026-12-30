@@ -59,7 +59,7 @@ test('Restricted shopping, ammo conservation and private delayed karma',t=>{
   const {r,ps}=fixture(t);r.configure({expanded:true,expandedGear:true});assert.equal(r.settings.expanded,false)
   r.start();r.reveal()
   const bad=ps.find(x=>traitor(x.role)), goodGuys=ps.filter(x=>good(x.role)), p=goodGuys[0],q=goodGuys[1]
-  assert.deepEqual(shopFor('Traitor',r.settings),balancedShops.red)
+  assert.deepEqual(shopFor('Traitor',r.settings),[...balancedShops.red,'sniper','shapeshift'])
   for(const id of ['jihad','turret','golden_deagle','newton_launcher'])r.buy(bad,id)
   assert.equal(bad.credits,2)
   r.buy(bad,'c4_bomb',60);assert.equal(bad.credits,0);assert.ok(bad.inv.includes('c4_bomb'))

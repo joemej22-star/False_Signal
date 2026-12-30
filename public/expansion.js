@@ -175,11 +175,11 @@ export const expandedRoles = {
     10,
   ),
   Killer: role(
-    'solo',
-    'Outlast every other operative. Track movement and use close-range attacks.',
-    'Hunt',
-    8,
-    { health: 135, start: ['tactical_knife'] },
+    'monster',
+    'Eliminate every other living operative except Jesters. You have 135 HP, steadier aim, a restricted equipment shop and a false green tester result.',
+    '',
+    0,
+    { health: 135, credits: 2, shop: 'red' },
   ),
   'Mad Scientist': role('monster', 'Reanimate corpses into the monster faction.', 'Reanimate', 15),
   'Old Man': role(
@@ -348,7 +348,7 @@ export const hostile = (r) => ['traitor', 'solo', 'monster', 'hive'].includes(fa
 export const teamKey = (p) =>
   p.activeRole === 'clown' || p.activeRole === 'vengeance'
     ? p.id
-    : faction(p.role) === 'solo'
+    : p.role==='Killer'||faction(p.role) === 'solo'
       ? p.id
       : faction(p.role)
 export const publicBadge = (p) =>
@@ -498,7 +498,7 @@ export const randomEvents = [
   'Full magazines',
 ]
 export const equipmentAllowed = (settings, id) =>
-  !expandedGear[id] || ((settings.sandbox === false ? balancedUtility.includes(id) : (isTactical(id) || settings.expandedGear !== false)) && settings.itemToggles?.[id] !== false)
+  settings.itemToggles?.[id] !== false && (!expandedGear[id] || (settings.sandbox === false ? balancedUtility.includes(id) : (isTactical(id) || settings.expandedGear !== false)))
 export const extraShop = (r, settings) => {
   if (!settings.expandedGear || settings.sandbox === false) return []
   let type = expandedRoles[r]?.shop || (faction(r) === 'traitor' ? 'red' : detective(r) ? 'blue' : '')

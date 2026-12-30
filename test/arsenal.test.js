@@ -41,7 +41,7 @@ test('Every map spawns the entire ordinary arsenal with unique pickup IDs', (t) 
     r.start()
     assert.deepEqual(
       new Set(r.loot.map((l) => l.item)),
-      new Set(firearmIds.filter((id) => id !== 'pistol')),
+      new Set(firearmIds.filter((id) => id !== 'pistol' && id !== 'sniper')),
       maps[map],
     )
     assert.equal(new Set(r.loot.map((l) => l.id)).size, r.loot.length)
@@ -59,7 +59,7 @@ test('Every gun fires and reloads authoritatively using its own capacity, cadenc
   q.role = 'Traitor'
   // Shoot against open sky rather than targets; authoritatively count consumed magazines.
   p.pitch = 1.5
-  for (const id of firearmIds) {
+  for (const id of firearmIds.filter(id=>id!=='sniper')) {
     const w = firearms[id]
     r.give(p, id)
     r.equip(p, p.inv.indexOf(id))

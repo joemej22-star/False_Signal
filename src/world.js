@@ -1,7 +1,7 @@
 import R from '@dimforge/rapier3d-compat'
 import { layout } from '../public/maps.js'
 import { importedLayout } from './imported-map.js'
-import { sizes, move, direction, up, distance, clamp } from '../public/rules.js'
+import { sizes, move, direction, up, distance, clamp, isImportedMap } from '../public/rules.js'
 import { steering } from '../public/handling.js'
 await R.init()
 export const point = (x, y, z) => ({ x, y, z })
@@ -40,7 +40,7 @@ function mesh(boxes) {
 }
 export class Arena {
   constructor(index, low = false) {
-    this.map = index < 3 ? layout(index) : importedLayout(index)
+    this.map = isImportedMap(index) ? importedLayout(index) : layout(index)
     this.w = new R.World(point(0, low ? -8 : -21, 0))
     this.w.timestep = 0.05
     this.entities = new Map()
@@ -275,7 +275,7 @@ export class Arena {
     p.ack = p.inputId
     p.lean = i.lean || 0
     if (p.lean && !this.sight(up(p, 1), eye(p))) p.lean = 0
-    const fast = i.fast && (i.f || i.s) && p.stamina > 1 && !p.crouch && !p.winded && !i.aim
+    const fast = i.fast && !i.walk && (i.f || i.s) && p.stamina > 1 && !p.crouch && !p.winded && !i.aim
     p.stamina = clamp(p.stamina + (fast ? -1.06 : 0.64), 0, 100)
     if (p.stamina <= 1) p.winded = true
     if (p.stamina > 22) p.winded = false
@@ -331,6 +331,7 @@ export class Arena {
     }
     p.moving = Math.round(Math.hypot(delta.x, delta.z) * 200) / 10
     if (p.moving < 0.1) p.moving = 0
+    p.silent=!!i.walk&&p.ground&&p.moving<=2.05&&!i.jump
     // Lose drive into solid surfaces, preserving the component along the wall.
     if (Math.abs(delta.x * 20) < Math.abs(p.vx) * 0.1) p.vx = 0
     if (Math.abs(delta.z * 20) < Math.abs(p.vz) * 0.1) p.vz = 0

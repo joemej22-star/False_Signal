@@ -1,4 +1,6 @@
 import { Deduction } from './deduction.js'
+import { Tactics } from './tactics.js'
+import { TACTICS } from '../public/tactics.js'
 import { DEDUCTION, deductionEnabled, deductionGrenades, isRegularWeapon, weaponCount, deductionDamage, deductionShops } from '../public/deduction.js'
 import { BALANCE, balancedRoles, balancedUtility as balancedGearIds, costFor, impactDamage, safeMutations, reserveFor } from '../public/balance.js'
 import { validSkin } from '../public/skins.js'
@@ -24,6 +26,7 @@ import { firearms, firearmIds, isPistol, automaticGun } from '../public/arsenal.
 import { Arena, vec, eye, aiming, point } from './world.js'
 import {
   training,
+  toggleRoles, toggleItems, roleAllowed,
   defaults,
   ranges,
   mutations,
@@ -100,14 +103,20 @@ export function assign(ids, settings) {
     // Keep the hostile team substantially outnumbered, even with a high host ratio.
     const n = Math.min(count-1, Math.max(1, Math.floor(count * clamp(settings.ratio,20,30)/100 + .25)), Math.max(1,Math.floor(count*.34)))
     for (let i=0;i<n;i++) draw('Traitor')
-    if (count >= settings.detective && pool.length > 1) draw('Detective')
+    if (count >= settings.detective && pool.length > 1 && roleAllowed(settings,'Detective')) draw('Detective')
+    // One of each curated optional role; preserve an innocent majority.
+    if(settings.special){
+      if(count>=5 && pool.length>2 && roleAllowed(settings,'Jester'))draw('Jester')
+      if(count>=6 && pool.length>2 && roleAllowed(settings,'Glitch'))draw('Glitch')
+      if(count>=9 && pool.length>2 && roleAllowed(settings,'Killer'))draw('Killer')
+    }
     for (let id of pool) result.set(id,'Innocent')
-    if (!deductionEnabled(settings) && settings.special && count >= 8) {
+    if (!deductionEnabled(settings) && settings.special && count >= 8 && ![...result.values()].some(r=>r==='Killer')) {
       const variant = randomInt(2) === 0 ? 'Deputy' : 'Informant'
       const base = variant === 'Deputy' ? 'Innocent' : 'Traitor'
       if (variant !== 'Deputy' || [...result.values()].includes('Detective')) {
         const candidates = [...result].filter(([,r])=>r===base)
-        if(candidates.length) result.set(pick(candidates)[0],variant)
+        if(candidates.length && roleAllowed(settings,variant)) result.set(pick(candidates)[0],variant)
       }
     }
     return result
@@ -115,10 +124,10 @@ export function assign(ids, settings) {
   let n = Math.min(count - 1, Math.max(1, Math.round((count * settings.ratio) / 100)))
   const special = settings.special && count >= 5
   for (let i = 0; i < n; i++)
-    draw(i === 0 && special && (n > 1 || randomInt(2)) ? 'Hypnotist' : 'Traitor')
-  if (count >= settings.detective && pool.length > 1) draw('Detective')
-  if (special && pool.length > 1) draw('Jester')
-  if (special && pool.length > 1) draw('Glitch')
+    draw(i === 0 && special && roleAllowed(settings,'Hypnotist') && (n > 1 || randomInt(2)) ? 'Hypnotist' : 'Traitor')
+  if (count >= settings.detective && pool.length > 1 && roleAllowed(settings,'Detective')) draw('Detective')
+  if (special && pool.length > 1 && roleAllowed(settings,'Jester')) draw('Jester')
+  if (special && pool.length > 1 && roleAllowed(settings,'Glitch')) draw('Glitch')
   for (let id of pool) result.set(id, 'Innocent')
   return augmentRoles(result, settings)
 }
@@ -132,6 +141,7 @@ export class Room {
     this.settings = { ...defaults, roleWeights: {}, itemToggles: {} }
     this.exp = new Expansion(this)
     this.ded = new Deduction(this)
+    this.tactics = new Tactics(this)
     this.phase = 'lobby'
     this.now = Date.now()
     this.round = 0
@@ -223,7 +233,7 @@ export class Room {
       if (!Object.hasOwn(defaults, k)) continue
       if (k === 'roleWeights' || k === 'itemToggles') {
         if (!v || typeof v !== 'object' || Array.isArray(v)) continue
-        const names = k === 'roleWeights' ? roleNames : itemNames
+        const names = k === 'roleWeights' ? toggleRoles : toggleItems
         const next = { ...this.settings[k] }
         for (const name of names)
           if (Object.hasOwn(v, name))
@@ -235,13 +245,14 @@ export class Room {
     if (this.balanced) {
       this.settings.expanded = false
       this.settings.expandedGear = false
-      if (this.deduction) {this.settings.special=false;this.settings.objectives=true;this.settings.karma=true}
+      if (this.deduction) {this.settings.objectives=true;this.settings.karma=true}
       this.settings.ratio = Math.round(clamp(this.settings.ratio,20,30))
       const role=training[this.settings.soloRole]
-      if (role && role!=='Random' && (!balancedRoles.includes(role) || (!this.settings.special && !['Innocent','Detective','Traitor'].includes(role)))) this.settings.soloRole=0
+      if (role && role!=='Random' && (!balancedRoles.includes(role) || !roleAllowed(this.settings,role) || (!this.settings.special && !['Innocent','Detective','Traitor'].includes(role)))) this.settings.soloRole=0
     }
     this.settings.max = Math.max(this.humans.length, this.settings.max)
     this.settings.fillTo = Math.min(this.settings.max, this.settings.fillTo)
+    if (!roleAllowed(this.settings,training[this.settings.soloRole]))this.settings.soloRole=0
     if (!this.settings.bots || this.humans.length !== 1) this.settings.soloRole = 0
     if (
       (!this.settings.special && this.settings.soloRole > 3) ||
@@ -297,6 +308,7 @@ export class Room {
     this.phase = 'prep'
     this.exp.reset()
     this.ded.reset()
+    this.tactics.reset()
     this.event = null
     this.end = this.now + this.settings.prep * 1000
     this.mod = this.settings.mutators ? pick(this.balanced ? safeMutations : mutations) : ''
@@ -309,6 +321,8 @@ export class Room {
     this.trapEnd = 0
     this.trapReady = 0
     this.tested = null
+    this.awpPurchased = false
+    this.c4Purchased = false
     this.invert = false
     this.testsLeft = this.all.length >= 8 ? 2 : 1
     this.testReady = 0
@@ -337,9 +351,9 @@ export class Room {
         input: {},
         hp: this.mod === mutations[1] ? 1 : 100,
         credits: 0,
-        inv: ['magnet', 'crowbar', ...(this.deduction ? [] : ['pistol']), ...(this.balanced ? [] : tacticalIds.filter((id) => equipmentAllowed(this.settings, id)))],
-        ammo: this.deduction?{}:{ pistol: guns.pistol[3] },
-        reserves: this.deduction?{}:{ pistol: guns.pistol[3] * 2 },
+        inv: ['magnet', 'crowbar', ...(this.deduction&&!this.settings.strictEconomy ? [] : ['pistol']), ...(this.balanced ? [] : tacticalIds.filter((id) => equipmentAllowed(this.settings, id)))],
+        ammo: this.deduction?(this.settings.strictEconomy?{pistol:6}:{}):{ pistol: guns.pistol[3] },
+        reserves: this.deduction?(this.settings.strictEconomy?{pistol:0}:{}):{ pistol: guns.pistol[3] * 2 },
         relayChannel: null,
         aggressors: new Map(),
         karmaDelta: 0,
@@ -347,7 +361,7 @@ export class Room {
         scanAt: 0,
         scanBodies: new Set(),
         testedOnce: false,
-        slot: this.deduction?1:2,
+        slot: this.deduction&&!this.settings.strictEconomy?1:2,
         reload: 0,
         fire: 0,
         action: 0,
@@ -392,12 +406,15 @@ export class Room {
       })
       this.exp.resetPlayer(p)
       this.ded.resetPlayer(p)
+      this.tactics.resetPlayer(p)
       p.purchased = new Set()
       this.arena.spawn(p, point(x, y + 0.03, z))
     })
     this.arena.w.step()
     if(!this.deduction)this.spawnVehicles();else this.vehicles=[]
     this.setupRelays()
+    this.ded.setupMap()
+    this.tactics.setup()
   }
   // Choose reachable, separated floor sites from authored loot/patrol and spawn points.
   setupRelays() {
@@ -427,7 +444,7 @@ export class Room {
   }
   relayCount() { return this.relays?.filter(v=>v.done).length || 0 }
   beginRelay(p,v) {
-    if (!this.balanced || this.phase!=='live'||(this.deduction&&this.ded.protected)||!p.alive||p.ride||!v||v.done||this.relaySent||p.relayChannel||!this.relays.includes(v)) return false
+    if (!this.balanced || this.phase!=='live'||(this.deduction&&(this.ded.protected||this.ded.outageUntil>this.now))||!p.alive||p.ride||!v||v.done||this.relaySent||p.relayChannel||!this.relays.includes(v)) return false
     if(distance(eye(p),up(v,.6))>BALANCE.relayRange||!this.arena.sight(eye(p),up(v,.6),true))return false
     if(this.deduction&&v.blockedUntil>this.now){this.tell(p,'Relay temporarily disrupted.');return true}
     const partners=this.living.filter(q=>q!==p&&q.relayChannel?.id===v.id)
@@ -450,7 +467,7 @@ export class Room {
     const c=p.relayChannel
     if(!c)return
     const v=this.relays?.find(q=>q.id===c.id)
-    if(!p.alive||!v||v.done||this.relaySent||p.ride||(this.deduction&&(this.ded.protected||v.blockedUntil>this.now))||distance(eye(p),up(v,.6))>BALANCE.relayRange||Math.hypot(p.x-c.origin[0],p.y-c.origin[1],p.z-c.origin[2])>.8||!this.arena.sight(eye(p),up(v,.6),true)) {
+    if(!p.alive||!v||v.done||this.relaySent||p.ride||(this.deduction&&(this.ded.protected||this.ded.outageUntil>this.now||v.blockedUntil>this.now))||distance(eye(p),up(v,.6))>BALANCE.relayRange||Math.hypot(p.x-c.origin[0],p.y-c.origin[1],p.z-c.origin[2])>.8||!this.arena.sight(eye(p),up(v,.6),true)) {
       p.relayChannel=null;this.tell(p,'Relay repair interrupted.');return
     }
     if(this.deduction&&c.partner){
@@ -464,6 +481,7 @@ export class Room {
     if(this.deduction){
       const partner=this.players.get(c.partner)
       if(partner?.relayChannel?.id===v.id)partner.relayChannel=null
+      for(const q of [p,partner].filter(Boolean))if(!q.social.earnedRepair){q.social.earnedRepair=true;q.social.tokens=Math.min(2,q.social.tokens+1);if(shopFor(q.role,this.settings).length)q.credits=Math.min(4,q.credits+1);this.tell(q,'Supply token earned for a verified relay repair.')}
       this.ded.record('relay',p.name+(partner?' and '+partner.name:'')+' synchronized relay '+(-99-v.id)+'.')
     }
     this.broadcast({type:'toast',text:'Relay synchronized · '+this.relayCount()+'/'+this.relayNeeded})
@@ -476,7 +494,7 @@ export class Room {
     const a = this.arena,
       m = a.map
     let allowed = firearmIds.filter(
-      (id) => (this.deduction||id !== 'pistol') && (this.mod !== mutations[3] || isPistol(id)),
+      (id) => id!=='sniper' && equipmentAllowed(this.settings,id) && (this.deduction||id !== 'pistol') && (this.mod !== mutations[3] || isPistol(id)),
     )
     if (this.balanced) {
       // The full catalog rotates across matches, while the number of pickups is tied to lobby size.
@@ -525,18 +543,18 @@ export class Room {
       const j = randomInt(i + 1)
       ;[allowed[i], allowed[j]] = [allowed[j], allowed[i]]
     }
-    const loot = anchors
+    const loot = (allowed.length?anchors:[])
       .slice(0, this.balanced ? required : Math.max(required, m.loot.length))
       .map((p, id) => {
         const item=allowed[id % allowed.length]
-        return {...p,id,item,...(this.deduction?{ammo:Math.max(1,Math.ceil(guns[item][3]*.65)),reserve:Math.max(1,Math.floor(guns[item][3]*.35))}:{})}
+        return {...p,id,item,...(this.deduction&&this.settings.strictEconomy&&['Rifle','Shotgun','Sniper','Machine gun'].includes(firearms[item]?.category)?{locked:true}:{}),...(this.deduction?{ammo:Math.max(1,Math.ceil(guns[item][3]*.65)),reserve:Math.max(1,Math.floor(guns[item][3]*.35))}:{})}
       })
     if (this.balanced && this.mod !== mutations[3]) {
       const count=this.deduction?Math.min(3,Math.max(1,Math.floor(this.all.length/4))):Math.min(6,Math.max(2,Math.ceil(this.all.length/3)))
       const possible=(this.deduction?deductionGrenades:['smoke','flashbang','he_grenade','molotov','decoy_grenade']).filter(id=>equipmentAllowed(this.settings,id))
       for(let i=0;i<count&&possible.length;i++){
         const at=candidates.find(p=>loot.every(q=>distance(q,p)>2.5)&&a.ray(up(p,.65),point(0,-1,0),1.5,null,isStatic)?.normal.y>.65)
-        if(at)loot.push({...at,id:loot.length,item:possible[i%possible.length]})
+        if(at)loot.push({...at,id:loot.length,item:possible[i%possible.length],...(this.deduction&&this.settings.strictEconomy&&i===0?{locked:true}:{})})
       }
     }
     if (!this.balanced && this.settings.expandedGear)
@@ -560,7 +578,7 @@ export class Room {
       this.settings,
     )
     // Practice overrides are applied only to a lone human in a bot match.
-    if (this.settings.soloRole && this.humans.length === 1 && this.settings.bots) {
+    if (this.settings.soloRole && roleAllowed(this.settings,training[this.settings.soloRole]) && this.humans.length === 1 && this.settings.bots) {
       const wanted = training[this.settings.soloRole],
         host = this.humans[0],
         others = this.living.filter((q) => q.bot)
@@ -583,10 +601,10 @@ export class Room {
     for (let p of this.living) {
       p.voice = ''
       if (traitor(p.role) || detective(p.role)) p.credits = this.mod === mutations[4] ? 4 : 2
-      if (p.role === 'Detective') this.give(p, 'scanner')
+      if (p.role === 'Detective' && equipmentAllowed(this.settings,'scanner')) this.give(p, 'scanner')
       if (p.role === 'Hypnotist' && !this.balanced) this.give(p, 'defib')
       this.exp.init(p)
-      if(this.balanced) p.credits = traitor(p.role)||detective(p.role)?BALANCE.creditBudget:0
+      if(this.balanced) p.credits = traitor(p.role)||detective(p.role)||p.role==='Killer'?BALANCE.creditBudget:0
       if (p.bot && p.role === 'Detective' && p.credits) this.buy(p, 'armor')
       if (p.bot && traitor(p.role) && p.credits && Math.random() < 0.48) this.buy(p, 'silenced_pistol')
       p.brain = this.now + 3200 + randomInt(4200)
@@ -597,6 +615,15 @@ export class Room {
   }
   checkWin() {
     if (this.phase !== 'live') return
+    const killer=this.living.find(p=>p.role==='Killer')
+    if(killer){
+      if(this.living.every(p=>p===killer||p.role==='Jester'))return this.finish('Killer','The Killer eliminated every other active operative.')
+      if(this.now>=this.end){
+        const innocent=this.living.some(p=>good(p.role)),bad=this.living.some(p=>traitor(p.role))
+        return this.finish(innocent&&(!bad||this.relaySent||!this.relayNeeded)?'Innocents':bad?'Traitors':'Stalemate','The Killer ran out of time.')
+      }
+      if(this.balanced)return
+    }
     if (this.exp.checkWin()) return
     if (!this.living.some((p) => traitor(p.role))) this.finish('Innocents', 'The last traitor fell.')
     else if (!this.living.some((p) => good(p.role)))
@@ -609,6 +636,7 @@ export class Room {
   finish(winner, reason) {
     if (this.phase !== 'live') return
     this.ded.finish()
+    this.tactics.finish()
     this.phase = 'post'
     this.end = this.now + 15000
     if(this.balanced && this.settings.karma) for(const p of this.all){
@@ -653,6 +681,8 @@ export class Room {
     }
   }
   give(p, item) {
+    if(item==='shapeshift')return false
+    if (!equipmentAllowed(this.settings,item) || (item==='sniper'&&!traitor(p.role)))return false
     if (!p.inv.includes(item)) {
       p.inv.push(item)
     }
@@ -686,31 +716,39 @@ export class Room {
     p.reload = 0
   }
   buy(p, id, timer) {
+    if(id==='shapeshift')return this.tactics.purchase(p)
     let list = shopFor(p.role, this.settings)
     const cost=costFor(id,this.settings)
+    if(id==='sniper'&&(this.awpPurchased||p.purchased?.has(id)||!traitor(p.role)||this.mod===mutations[3]))return this.tell(p,'One AWP per round. No refill or transfer.')
     if (!p.alive || !list.includes(id) || p.credits<cost || p.inv.includes(id) || p.inv.length >= 16 || (this.balanced&&p.purchased?.has(id))) return
     if (this.mod === mutations[3] && id === 'newton_launcher')
       return this.tell(p, 'Heavy guns are disabled.')
     if(this.balanced && isTactical(id)&&p.inv.some(isTactical)) return this.tell(p,'Only one grenade may be carried.')
+    if(this.deduction&&id==='c4_bomb'){if(this.c4Purchased)return;this.c4Purchased=true}
+    if(id==='sniper')this.awpPurchased=true
     p.credits-=cost
     if(this.deduction&&isRegularWeapon(id,firearms)){
       const old=p.inv.find(w=>isRegularWeapon(w,firearms))
       if(old)this.dropWeapon(p,old)
     }
     this.give(p, id)
-    if(this.deduction&&isRegularWeapon(id,firearms)){
+    if(id!=='sniper'&&this.deduction&&isRegularWeapon(id,firearms)){
       p.ammo[id]=Math.ceil(guns[id][3]*.65);p.reserves[id]=Math.floor(guns[id][3]*.35)
     }
     p.purchased ??= new Set()
     p.purchased.add(id)
-    if (id === 'c4_bomb') p.fuse = clamp(timer, 45, 120)
+    if (id === 'c4_bomb') p.fuse = this.deduction?clamp(timer,60,90):clamp(timer,45,120)
     if (!['radar', 'armor'].includes(id)) this.equip(p, p.inv.indexOf(id))
     this.tell(p, label(id) + ' acquired.')
   }
   damage(v, k, n, why, instant = false) {
     if (!v?.alive || this.phase !== 'live' || !Number.isFinite(n) || n <= 0) return
     if(this.deduction&&!this.ded.allowDamage(v,k,why))return
-    if(this.deduction&&k)n=deductionDamage(n)
+    if(k?.role==='Jester')return
+    if(v.role==='Jester'&&/grenade|molotov|incendiary|^impact$|^fall$/i.test(why))return
+    const awp=instant&&why==='AWP'&&traitor(k?.role)&&k.inv[k.slot]==='sniper'
+    if(this.deduction&&k&&!awp)n=deductionDamage(n)
+    if(awp)n=Math.max(n,v.hp+1)
     n = this.exp.damage(v, k, n, why, instant)
     if (n <= 0 || !v.alive || this.phase !== 'live') return
     if (!instant && v.inv.includes('armor')) n *= this.balanced ? BALANCE.armor : .65
@@ -718,6 +756,9 @@ export class Room {
     const dealt = Math.min(v.hp, Math.ceil(n))
     this.ded.onDamage(v,k,dealt)
     v.hp = Math.max(0, v.hp - Math.ceil(n))
+    if(this.deduction&&k&&k!==v)this.ded.onAggression(k,v,dealt)
+    if(v.social){v.social.vent=null;v.social.task=null;v.social.reset=null}
+    this.tactics.cancelRepair(v)
     if (k && k !== v && k.alive && (this.mod === 'Vampiric Hits' || this.event?.name === 'Vampiric hits')) this.exp.heal(k, Math.ceil(dealt * 0.25))
     v.wounds = this.now
     if (v.relayChannel) {v.relayChannel=null;this.tell(v,'Relay repair interrupted by damage.')}
@@ -744,6 +785,8 @@ export class Room {
     )
     this.exitVehicle(v)
     this.clearShell(v)
+    this.tactics.cancelRepair(v)
+    if(v.tactical)v.tactical.shape=null
     v.alive = false
     v.relayChannel=null
     v.queuedShot = null
@@ -774,6 +817,7 @@ export class Room {
     o.rb.setAngvel(point(0.1, 1, 0.1), true)
     if (k && k !== v) {
       k.kills++
+      if(!this.deduction&&v.role!=='Jester'&&teamKey(k)!==teamKey(v)&&shopFor(k.role,this.settings).length)k.credits=Math.min(4,k.credits+1)
       this.ded.afterKill(k,v)
       k.taunt = this.now + 5000
       if(this.balanced) {
@@ -795,7 +839,7 @@ export class Room {
       from: k ? vec(k) : null,
       to: vec(v),
     })
-    if (v.role === 'Jester' && good(k?.role)) this.finish('Jester', v.name + ' baited ' + k.name + '.')
+    if (v.role === 'Jester' && k && k!==v && k.role!=='Jester' && why!=='Disconnected') this.finish('Jester', v.name + ' baited ' + k.name + '.')
     else this.exp.onDeath(v, k, o)
   }
   identify(p, ob) {
@@ -807,6 +851,7 @@ export class Room {
       if (v) v.confirmed = true
       p.finds++
       this.ded.reportBody(p,info)
+      if(this.deduction)this.ded.rewardEvidence(p)
       this.broadcast({ type: 'toast', text: p.name + ' identified ' + info.name + ' · ' + info.role })
     }
     if (!p.bot)
@@ -914,6 +959,8 @@ export class Room {
   }
   interact(p) {
     if (p.ride) return this.exitVehicle(p, true)
+    if(this.tactics.interact(p))return
+    if(this.ded.interact(p))return
     let a = this.arena,
       item = p.inv[p.slot],
       hit = a.aim(p, item === 'binoculars' ? 95 : 3.35)?.obj
@@ -944,7 +991,8 @@ export class Room {
     if (control) {
       let { type, link } = control
       if (type === 'door' || type === 'secret') {
-        if (this.exp.locked.get(link) > this.now) return this.tell(p, 'Door temporarily locked.')
+        if(this.deduction&&a.map.community&&type==='door'&&!a.open[link]&&!p.social.taskDone.length)return this.tell(p,'Complete an operation task for a service keycard, or use the alternate route.')
+        if (this.tactics.isLocked(link) || this.exp.locked.get(link) > this.now) return this.tell(p, 'Door temporarily locked.')
         if (this.trapEnd > this.now && link.startsWith('blast'))
           return this.tell(p, 'Blast doors locked.')
         a.toggle(link)
@@ -977,7 +1025,7 @@ export class Room {
         return
       }
       if (type === 'test') {
-        if(this.deduction)return this.tell(p,'Tester sealed in Deduction. Investigate evidence and player behavior.')
+        if(this.deduction&&this.ded.protected)return this.tell(p,'Tester offline during ceasefire.')
         if(this.balanced){
           if(p.testedOnce||this.testsLeft<=0||this.testReady>this.now)return this.tell(p,'Tester unavailable: limited round charges.')
           p.testedOnce=true;this.testsLeft--;this.testReady=this.now+BALANCE.testerCooldown
@@ -988,22 +1036,23 @@ export class Room {
           name: p.hidden ? 'Unknown' : p.name,
         }
         this.broadcast({ type: 'fx', effect: 'test', pos: vec(control) })
+        if(this.deduction)this.ded.record('tester','A limited tester scan was used. Its green result does not guarantee innocence.')
         return
       }
     }
     const nearVehicle = this.target(p, this.vehicles.map(v => ({...v, y:v.y+0.65})), 3)
     if (nearVehicle) return this.enterVehicle(p, this.vehicles.find(v => v.id === nearVehicle.id))
-    let l = nearest(this.loot, p)
+    let l = nearest(this.loot.filter(l=>!l.locked), p)
     if (l && distance(l, p) < 2.6 && a.sight(eye(p), up(l, 0.4), true)) this.take(p, l)
   }
   dropWeapon(p,id) {
-    this.loot=[...this.loot,{x:p.x,y:p.y+.04,z:p.z,item:id,id:this.nextLoot++,ammo:p.ammo[id]||0,reserve:p.reserves?.[id]||0}]
+    if(id!=='sniper')this.loot=[...this.loot,{x:p.x,y:p.y+.04,z:p.z,item:id,id:this.nextLoot++,ammo:p.ammo[id]||0,reserve:p.reserves?.[id]||0}]
     delete p.ammo[id];if(p.reserves)delete p.reserves[id]
     p.inv=p.inv.filter(w=>w!==id);p.slot=Math.min(p.slot,p.inv.length-1)
     p.reload=0;p.queuedShot=null
   }
   take(p, l) {
-    if (!p.alive || !this.loot.includes(l)) return
+    if (!p.alive || !this.loot.includes(l) || l.locked || l.item==='sniper' || !equipmentAllowed(this.settings,l.item)) return
     if (expandedGear[l.item]?.kind === 'grenade') {
       if(this.deduction&&!deductionGrenades.includes(l.item))return
       if (
@@ -1041,7 +1090,7 @@ export class Room {
     this.loot = this.loot.filter((q) => q !== l)
     if (oldSlot >= 0) {
       // A swapped firearm remains available, with its own magazine. Preserve role gear.
-      this.loot.push({ ...l, id: this.nextLoot++, item: old, ammo: p.ammo[old] || 0, reserve: p.reserves?.[old]||0 })
+      if(old!=='sniper')this.loot.push({ ...l, locked:false, id: this.nextLoot++, item: old, ammo: p.ammo[old] || 0, reserve: p.reserves?.[old]||0 })
       delete p.ammo[old]
       if(p.reserves)delete p.reserves[old]
       p.inv[oldSlot] = l.item
@@ -1117,7 +1166,7 @@ export class Room {
       return
     }
     if (this.phase !== 'live') return
-    if(this.deduction&&(!['scanner',...Object.values(deductionShops).flat(),...deductionGrenades].includes(id)||(!this.ded.canFight(p)&&['flashbang','smoke','decoy_grenade','prop_disguise','disguiser'].includes(id))))return
+    if(this.deduction&&(!['scanner',...(this.settings.itemToggles.c4_bomb===true?['c4_bomb']:[]),...Object.values(deductionShops).flat(),...deductionGrenades].includes(id)||(!this.ded.canFight(p)&&['flashbang','smoke','decoy_grenade','prop_disguise','disguiser','c4_bomb','health_station'].includes(id))))return
     if(this.balanced && !['scanner','defuser','binoculars','disguiser','c4_bomb','health_station',...balancedGearIds].includes(id)) return
     if (expandedGear[id]) return this.exp.gadget(p, id, alt)
     let device = this.objects.find((o) => distance(p, o) < 2.9 && a.sight(eye(p), up(o, 0.25), true))
@@ -1191,7 +1240,7 @@ export class Room {
     }
   }
   reload(p) {
-    if (p.ride) return
+    if (p.ride || p.inv[p.slot]==='sniper') return
     let id = p.inv[p.slot],
       cap = guns[id]?.[3]
     if (cap && !p.reload && p.ammo[id] < cap) {
@@ -1199,6 +1248,7 @@ export class Room {
       p.queuedShot = null
       p.sprayAt = 0; p.sprayCount = 0
       p.reload = this.now + Math.round((firearms[id]?.reload ?? 1350) * (this.mod === 'Rapid Reloads' || this.event?.name === 'Quick reloads' ? 0.55 : 1))
+      this.broadcast({type:'reloadSound',id:p.id,weapon:id,duration:p.reload-this.now,pos:vec(p)},q=>q!==p&&distance(q,p)<22)
     }
   }
   shoot(p, alt = false, extra = 0, shot = 0) {
@@ -1206,8 +1256,13 @@ export class Room {
       g = guns[id]
     if (p.ride || p.fire > this.now || p.reload || !id || p.holstered || p.cuffedUntil > this.now) return
     if(this.balanced && ['golden_deagle','newton_launcher'].includes(id))return
+    if(id==='sniper'&&!traitor(p.role))return
+    if(p.social?.vent){p.social.vent=null;return}
     if(this.deduction&&g&&!this.ded.canFight(p))return
     if(this.deduction&&p.social?.sabotage)p.social.sabotage=null
+    this.tactics.cancelRepair(p)
+    if(p.social?.task)p.social.task=null
+    if(p.social?.reset)p.social.reset=null
     if (p.relayChannel) {p.relayChannel=null;this.tell(p,'Relay repair interrupted.')}
     if (!g) {
       p.fire = this.now + 350
@@ -1252,16 +1307,19 @@ export class Room {
       hitAny = false,
       impacts = []
     if (!quiet) this.noise = { ...up(p), until: this.now + 3500 }
-    if(this.deduction&&cap)this.ded.witnessShot(p,firearms[id]?.category||'sidearm',quiet)
-    const spread = (spreadFor(id, p.moving, p.crouch, p.input.aim, !p.ground) + extra) * (this.mod === 'Steady Hands' ? 0.5 : this.balanced ? .92 : .75)
+    if(this.deduction&&cap){this.ded.witnessShot(p,firearms[id]?.category||'sidearm',quiet);if(!quiet)this.ded.casing(p,id)}
+    const killerAim=p.role==='Killer'?.84:1
+    const spread = (spreadFor(id, p.moving, p.crouch, p.input.aim, !p.ground) + extra) * (this.mod === 'Steady Hands' ? 0.5 : this.balanced ? .92 : .75)*killerAim
     const spray = sprayFor(id, p.sprayCount)
     const jitter = () => (Math.random() - 0.5) * 2 * spread
     let headshot = false
     for (let j = 0; j < count; j++) {
-      let d = direction(p.yaw + spray.yaw + jitter(), clamp(p.pitch + spray.pitch + jitter(), -1.53, 1.53)),
+      let d = direction(p.yaw + spray.yaw*killerAim + jitter(), clamp(p.pitch + spray.pitch*killerAim + jitter(), -1.53, 1.53)),
         hit = a.ray(origin, d, len, p)
       let obj = hit?.obj,
         v = obj?.p
+      const drone=this.ded.hitSecurity(origin,d,hit?distance(origin,hit.pos):len,dmg,p)
+      if(drone){impacts.push([vec(drone),null,false]);continue}
       if (!hit) {
         if (!quiet) impacts.push([vec(move(origin, d, len)), null, false])
         continue
@@ -1288,8 +1346,9 @@ export class Room {
         let critical =
           (id === 'tactical_knife' && Math.cos(p.yaw - v.yaw) > 0.38) ||
           (id === 'golden_deagle' && traitor(v.role))
-        const amount=this.balanced?impactDamage(id,dmg,head&&!!cap,distance(origin,hit.pos),firearms[id]?.category||(id==='silenced_pistol'?'Pistol':'')):dmg*(head&&cap?1.85:1)
-        this.damage(v,p,critical?(this.balanced?75:2000):amount,name,critical&&!this.balanced)
+        let amount=this.balanced?impactDamage(id,dmg,head&&!!cap,distance(origin,hit.pos),firearms[id]?.category||(id==='silenced_pistol'?'Pistol':'')):dmg*(head&&cap?1.85:1)
+        if(this.deduction&&head&&cap&&id!=='sniper'&&firearms[id]?.category!=='Shotgun')amount*=1.28/(firearms[id]?.category==='Sniper'?1.65:1.75)
+        this.damage(v,p,id==='sniper'?Math.max(1000,v.hp+1):critical?(this.balanced?75:2000):amount*(p.role==='Killer'?1.08:1),name,id==='sniper'||(critical&&!this.balanced))
         if (quiet) continue
         for (let w of this.living)
           if (
@@ -1316,6 +1375,7 @@ export class Room {
     )
   }
   botWants(p, l) {
+    if(l.locked)return false
     if (expandedGear[l.item]?.kind === 'grenade')
       return equipmentAllowed(this.settings, l.item) && !p.inv.includes(l.item) && (!this.balanced||!p.inv.some(id=>expandedGear[id]?.kind==='grenade')) && (isTactical(l.item) || (!harmless(p) && !p.inv.some((id) => expandedGear[id]?.kind === 'grenade' && !isTactical(id))))
     if (!(firearms[l.item]||(this.deduction&&l.item==='silenced_pistol')) || p.inv.includes(l.item)) return false
@@ -1331,6 +1391,20 @@ export class Room {
   bot(p) {
     const now = this.now,
       a = this.arena
+    const electrical=this.tactics.blackoutUntil>now&&this.tactics.station
+    // Innocent bots can discover and repair the public breaker station. They
+    // still need physical proximity and sight, and use the same puzzle delays.
+    if(electrical&&good(p.role)&&!this.ded.protected){
+      if(p.tactical?.repair){
+        const c=p.tactical.repair
+        if(!this.tactics.nearPower(p))this.tactics.cancelRepair(p,false)
+        else {p.input={};if(now>=c.ready){const i=[0,1,2,3,4].find(i=>(c.goal^c.value)&(1<<i));this.tactics.repair(p,c.nonce,i??-1)}return}
+      }
+      if(this.tactics.nearPower(p)){
+        Object.assign(p,aiming(eye(p),up(electrical,.65)))
+        if(this.tactics.interact(p)){p.input={};return}
+      }
+    }
     if (this.seq % 5 === Number(p.id.slice(1)) % 5 || !p.goal) {
       if (!(p.exitUntil > now) && (now > p.rethink || !p.goal || distance(p, p.goal) < 1.4)) {
         let loot = nearest(
@@ -1362,7 +1436,10 @@ export class Room {
             p.goal = point(sx, 0, 6)
             p.exitUntil = now + 3900
           } else p.goal = point(sx, -4, -5.65)
-        } else if (found) p.goal = found.rb.translation()
+        } else if (electrical&&good(p.role)&&Math.random()<.75) p.goal=electrical
+        else if (found) p.goal = found.rb.translation()
+        else if(this.deduction&&this.phase==='live'&&!this.ded.protected&&!p.social.earnedTask&&this.ded.nodes.some(n=>n.type==='task')&&Math.random()<.25)p.goal=nearest(this.ded.nodes.filter(n=>n.type==='task'),p)
+        else if(this.deduction&&this.phase==='live'&&p.social.tokens>=2&&this.ded.supplyStock().length&&Math.random()<.35)p.goal=this.ded.nodes.find(n=>n.type==='supply')||pick(candidates.length?candidates:[p])
         else if(this.balanced&&this.phase==='live'&&good(p.role)&&this.relayNeeded&&!this.relaySent&& (p.inv.some(id=>this.deduction?isRegularWeapon(id,firearms):firearms[id]&&!isPistol(id)) || !this.loot.some(l=>firearms[l.item]&&distance(p,l)<10)) &&Math.random()<.75){
           p.goal=nearest(this.relays.filter(q=>!q.done),p)||pick(candidates.length?candidates:[p])
         }
@@ -1377,7 +1454,7 @@ export class Room {
           p.goal =
             nearest(
               this.living.filter(
-                (q) => q !== p && (traitor(p.role) ? !apparent(q.role) : teamKey(q) !== teamKey(p)),
+                (q) => q !== p && (!electrical||distance(p,q)<=TACTICS.blackoutRange) && !(p.role==='Killer'&&q.role==='Jester') && (traitor(p.role) ? !apparent(q.role) : teamKey(q) !== teamKey(p)),
               ),
               p,
             ) || (a.map.imported ? point(...pick(a.map.patrol)) : point(0, 0, 10))
@@ -1415,15 +1492,15 @@ export class Room {
         !hit.key.startsWith('glass') &&
         this.trapEnd < now
       )
-        if (!(this.exp.locked.get(hit.key) > now)) a.toggle(hit.key, true)
+        if (!this.tactics.isLocked(hit.key)&&!(this.exp.locked.get(hit.key) > now)) a.toggle(hit.key, true)
       if (now > p.brain && this.phase === 'live' && (!this.deduction||this.ded.canFight(p))) {
         const bad = hostile(p.role) || !!p.activeRole
         let targets = this.living.filter(
           (q) =>
-            q !== p &&
+            q !== p && !(p.role==='Killer'&&q.role==='Jester') &&
             ((bad && (traitor(p.role) ? !apparent(q.role) : teamKey(q) !== teamKey(p))) ||
               p.threats.get(q.id) > now) &&
-            distance(q, p) < 38 &&
+            distance(q, p) < (electrical?TACTICS.blackoutRange:38) &&
             !(p.blind?.end > now) &&
             !smokeObscures(this.objects, eye(p), eye(q)) &&
             a.sight(eye(p), up(q, q.crouch ? 0.8 : 1.1)),
@@ -1435,7 +1512,7 @@ export class Room {
         }
         if (!target && bad && this.living.every((q) => apparent(q.role)))
           target = nearest(
-            this.living.filter((q) => q !== p && !traitor(q.role) && !(p.blind?.end > now) && !smokeObscures(this.objects, eye(p), eye(q)) && a.sight(eye(p), eye(q))),
+            this.living.filter((q) => q !== p && !traitor(q.role) && (!electrical||distance(p,q)<=TACTICS.blackoutRange) && !(p.blind?.end > now) && !smokeObscures(this.objects, eye(p), eye(q)) && a.sight(eye(p), eye(q))),
             p,
           )
         if (target !== p.target) p.aimTime = now + 420 + randomInt(550)
@@ -1452,7 +1529,7 @@ export class Room {
       }
       p.prev = up(p)
     }
-    let target = (!this.deduction||this.ded.canFight(p)) && p.target?.alive && !(p.blind?.end > now) && !smokeObscures(this.objects, eye(p), eye(p.target)) ? p.target : null
+    let target = (this.tactics.blackoutUntil<=now||!p.target||distance(p,p.target)<=TACTICS.blackoutRange) && (!this.deduction||this.ded.canFight(p)) && p.target?.alive && !(p.blind?.end > now) && !smokeObscures(this.objects, eye(p), eye(p.target)) ? p.target : null
     const fight = target && now > p.cover && !(p.exitUntil > now),
       waypoint = p.route?.length ? p.route[0] : null
     if (waypoint && distance(waypoint, p) < 1.1) {
@@ -1469,6 +1546,13 @@ export class Room {
       crouch: !!(!fight && p.route?.[0]?.crouch) || (p.y < -2 && p.stuck > now),
     }
     if(this.deduction&&p.social.sabotage){p.input={};return}
+    if(this.deduction&&p.social.task){const c=p.social.task;p.input={};if(now>=c.ready)this.ded.taskAnswer(p,c.nonce,c.stages[c.step].answer);return}
+    if(this.deduction&&!fight&&!this.ded.protected&&this.seq%20===Number(p.id.slice(1))%20){
+      const task=nearest(this.ded.nodes.filter(n=>n.type==='task'&&!p.social.taskDone.includes(n.id)),p)
+      const supply=this.ded.nodes.find(n=>n.type==='supply')
+      if(task&&distance(p,task)<1.9&&!p.social.earnedTask&&a.sight(eye(p),up(task,.65),true)){this.ded.openTask(p,task);p.input={};return}
+      if(supply&&distance(p,supply)<2.2&&p.social.tokens>=2){const item=this.ded.supplyStock().find(o=>!p.inv.includes(o.item));if(item)this.ded.buySupply(p,item.id)}
+    }
     if(this.deduction&&traitor(p.role)&&!fight&&this.seq%20===Number(p.id.slice(1))%20){
       const v=nearest(this.relays.filter(v=>v.done),p)
       if(v&&distance(p,v)<2.2){
@@ -1547,10 +1631,21 @@ export class Room {
         jump: !!m.jump,
         fast: !!m.fast,
         crouch: !!m.crouch,
+        walk: !!m.walk,
         rotate: !!m.rotate,
       }
       return
     }
+    if(m.type==='tactic'){
+      if(m.action==='blackout')return this.tactics.blackout(p)
+      if(m.action==='shape'&&typeof m.target==='string')return this.tactics.shapeshift(p,m.target)
+      if(m.action==='unshape')return this.tactics.cancelShape(p)
+      if(m.action==='door'&&Number.isSafeInteger(m.id))return this.tactics.door(p,m.id,m.command)
+    }
+    if(m.type==='powerSwitch'&&Number.isSafeInteger(m.nonce)&&Number.isInteger(m.index))return this.tactics.repair(p,m.nonce,m.index)
+    if(m.type==='powerCancel')return this.tactics.cancelRepair(p,false)
+    if(this.deduction&&m.type==='taskAnswer'&&Number.isSafeInteger(m.nonce)&&Number.isInteger(m.answer))return this.ded.taskAnswer(p,m.nonce,m.answer)
+    if(this.deduction&&m.type==='supplyBuy'&&Number.isSafeInteger(m.id))return this.ded.buySupply(p,m.id)
     if(this.deduction&&m.type==='publish')return this.ded.publish(p,m.id)
     if(this.deduction&&m.type==='review'&&typeof m.target==='string')return this.ded.call(p,m.target,m.reason)
     if(this.deduction&&m.type==='reviewVote')return this.ded.vote(p,m.yes)
@@ -1635,6 +1730,7 @@ export class Room {
     }
     if (this.phase === 'prep' && now >= this.end) this.reveal()
     this.ded.tick()
+    this.tactics.tick()
     let a = this.arena
     if (this.trapEnd && this.trapEnd <= now) {
       this.trapEnd = 0
@@ -1668,6 +1764,7 @@ export class Room {
         if (now <= pending.expires && pending.id === p.inv[p.slot]) this.shoot(p, false, 0, pending.shot)
       }
       if (p.bot) this.bot(p)
+      this.ded.tickVent(p)
       this.exp.beforeMove(p)
       if (p.warp && now >= p.warp) {
         p.warp = 0
@@ -1718,7 +1815,7 @@ export class Room {
       )
         if(!this.balanced||this.seq%4===0)this.damage(p, this.trapper, 1, 'Gas trap')
       if (p.y < (a.map.imported ? a.map.bounds[0][1] - 6 : -10)) {
-        if(this.deduction&&this.ded.protected){
+        if(p.role==='Jester'||(this.deduction&&this.ded.protected)){
           const spawn=point(...a.map.spawns[Number(p.id.slice(1))%a.map.spawns.length]);a.removePlayer(p);a.spawn(p,up(spawn,.06));p.relayChannel=null;p.social.sabotage=null
           this.tell(p,'Returned to a safe spawn during ceasefire.')
         }else this.damage(p,null,500,'Fall')
@@ -1739,6 +1836,7 @@ export class Room {
     this.exp.tick()
     if (this.phase === 'post') return
     for (let b of [...this.objects]) {
+      if(b.type==='bomb'&&this.deduction&&this.ded.protected){b.end+=50;continue}
       if (b.type === 'bomb' && now >= b.end) {
         this.explode(b, this.players.get(b.owner), this.balanced?8:15, 'C4 charge')
         this.objects.splice(this.objects.indexOf(b), 1)
@@ -1778,8 +1876,8 @@ export class Room {
         ? {
             props: this.arena.snapshot(),
             panels: { ...this.arena.open },
-            loot: this.loot,
-            devices: [...this.objects, ...this.vehicles, ...(this.relays||[])].map(({ x, y, z, type, id, end, item, dir, driver, done }) => ({
+            loot: this.loot.filter(l=>!l.locked),
+            devices: [...this.objects, ...this.vehicles, ...(this.relays||[]), ...this.ded.devices(), ...this.tactics.devices()].map(({ x, y, z, type, id, end, item, dir, driver, done }) => ({
               x,
               y,
               z,
@@ -1792,6 +1890,7 @@ export class Room {
               ...(type==='relay'?{done:!!done,blockedUntil:this.relays.find(v=>v.id===id)?.blockedUntil||0}:{}),
             })),
             deduction: this.ded.publicState(),
+            tactics: this.tactics.publicState(),
             objective: this.relayNeeded ? {done:this.relayCount(),need:this.relayNeeded,sent:this.relaySent}:null,
             trap: this.trapEnd,
             tested: this.tested,
@@ -1808,6 +1907,8 @@ export class Room {
           yaw: +q.yaw.toFixed(4),
           pitch: +q.pitch.toFixed(4),
           c: q.crouch,
+          silent:!!q.silent,
+          appearance:this.tactics.appearance(q),
           lean: q.lean,
           speed: q.moving,
           airborne: !q.ground,
@@ -1840,7 +1941,7 @@ export class Room {
 
     const roster = all.map((q) => {
       let publicRole =
-        post || q === p || q.confirmed || (!p.alive && active)
+        post || q === p || q.confirmed || ((radio||p.role==='Killer')&&q.role==='Jester') || (!p.alive && active)
           ? q.role
           : publicBadge(q) ||
               this.event?.name === 'Public badges' ||
@@ -1854,7 +1955,7 @@ export class Room {
       let state = q.alive ? 'Alive' : q.confirmed || !p.alive || post ? 'Confirmed dead' : 'MIA'
       let ally =
         ((radio && apparent(q.role)) ||
-          (['monster', 'hive'].includes(faction(p.role)) && faction(p.role) === faction(q.role))) &&
+          (p.role!=='Killer'&&q.role!=='Killer'&&['monster', 'hive'].includes(faction(p.role)) && faction(p.role) === faction(q.role))) &&
         q !== p
       let voice =
         (this.phase === 'lobby' || post || q.alive === p.alive) &&
@@ -1887,10 +1988,11 @@ export class Room {
           ],
           slot: p.slot,
           ammo: p.ammo[p.inv[p.slot]],
-          reserve: this.balanced ? (p.reserves?.[p.inv[p.slot]]||0) : null,
+          reserve: p.inv[p.slot]==='sniper'?0:this.balanced ? (p.reserves?.[p.inv[p.slot]]||0) : null,
           repair: p.relayChannel?.end||0,
-          purchased: this.balanced ? [...(p.purchased||[])]:[],
+          purchased: [...(p.purchased||[]), ...(this.awpPurchased&&traitor(p.role)?['sniper']:[]),...(this.deduction&&this.c4Purchased&&traitor(p.role)?['c4_bomb']:[])],
           social: this.ded.privateState(p),
+          tactics:this.tactics.privateState(p),
           reload: p.reload,
           stamina: Math.round(p.stamina),
           ect: Math.round(p.ect),

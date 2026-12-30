@@ -1,95 +1,61 @@
-# False Signal 0.20.0
+# False Signal 0.22.0 — Tactical Deception
 
-An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All 20 selectable maps, the GLBs, the material maps and the interface art ship with the game.
+An original 3D social deduction shooter for private 4–16-player browser matches. Node.js + authoritative Rapier physics + Three.js. Includes 23 selectable maps, all existing skins, equipment meshes, sounds and assets. No repository changes are required.
 
-## Deduction update (v0.20.0) — recommended default
+## Tactical Deception (0.22)
 
-This ruleset prioritizes communication, cooperation, suspicion, evidence, and
-bluffing rather than sustained shooting. It is original game design inspired
-by the general principles of resource scarcity and structured deduction in the
-supplied design brief. All 20 maps, 24 ordinary firearms, skins and previous
-modes remain. The host can turn Deduction off to restore the v0.19 Balanced
-profile, or enable Experimental Sandbox to use the larger role/equipment pool.
+- **C — Shapeshifter:** Traitor-only equipment, 2 credits, one activation per player per round. After purchase, press **P** and choose a living player. Your visible model, tint, headwear, and overhead name copy the target for 30 seconds. You can revert early; role, actual player ID, voice stream/channel, inventory, corpse evidence, tester result, roster and forensic identity stay unchanged. No use during preparation, meetings or restrictions.
+- **P — Remote doors:** A free team-shared ability. Lock an ordinary operable door for 8 seconds, or open a closed door remotely; 25-second shared cooldown. An active lock can be released early without extending the cooldown. Doors reopen automatically even if the controller leaves the room; obstructions prevent closing. Windows, secret entrances, blast traps and fixed map geometry are excluded. On maps without ordinary operable doors the menu explains that no doors are available. 
+- **P — Electrical sabotage:** Free, one use per Traitor team per round. Everyone alive sees only approximately 5 metres for up to 30 seconds, including Traitors. Find the Electrical panel using the purple minimap marker and press **E**. Match five breakers to their target positions and restore power. Repair is validated on the server, requires physical proximity and a short minimum delay, and is interrupted by damage or leaving the panel. Bot innocents can attempt repair. The blackout also ends automatically on timeout or ceasefire.
+- Hosts can disable either free ability in the lobby, or ban Shapeshifter in the role/item bans panel (sandbox: expanded match configuration).
+- The WebRTC voice implementation and WebSocket server are unchanged. The render code applies a short view range and fog without changing normal voice audibility.
 
-### Match rules
+## Recommended match: Deduction
 
-- **Only three roles**: Innocent, Detective, Traitor. Mandatory karma and
-  objective rules (relay objectives require at least four participants).
-  Normal starting inventory is magnet and crowbar, not a gun.
-- **Briefing**: after the role reveal, 30 seconds of no player damage,
-  weapon fire, combat gadgets or relay completion. Explore, find equipment,
-  and establish accounts. During ceasefires out-of-bounds players return to
-  safe spawns. Prep remains separate. Voice routing remains unchanged.
-- **Scarcity**: roughly 65% as many ordinary firearm pickups as players
-  (subject to integer minimum two and rotating arsenal limits). Every player
-  can carry only one firearm, including purchased silenced sidearms. Pickup
-  magazines begin approximately 65% full and reserves approximately 35%;
-  weapon swaps and deaths preserve their real ammunition. No infinite
-  replenishment. Utility grenades are smoke, flashbang and decoy only.
-- **Reduced lethality**: player-attributed damage is multiplied by 0.76 and
-  capped at 70 per hit before armor/karma adjustments. Existing recoil, spread,
-  cadence, movement and server raycasts remain. Standard guns still matter,
-  but a healthy player cannot be killed by one raw hit. Every player who kills
-  another gets a private 4.5-second weapon recovery; this also limits
-  multikill snowballs, regardless of faction.
-- **Equipment restrictions**: red shop: silenced pistol (2 credits),
-  disguiser, prop disguise, decoy. Blue shop: binoculars, armor,
-  limited health station; Detective has a scanner. C4, knives, lethal utility,
-  lethal map traps, explosive barrels (converted to ordinary props), vehicles,
-  instant testers and larger special roles are unavailable in Deduction.
-  They remain in the appropriate older rulesets.
-- **Relay tasks**: aim at a terminal and press E. A solo repair takes 11.5 s;
-  a second player starting at the same terminal makes a 4-second paired
-  repair. Moving, damage, combat, interruption, or a review cancels the
-  channel. Losing a partner resets to the slower solo repair, avoiding
-  a permanent bottleneck when few players remain. Synchronize two of three
-  relays (three of four for 8+ participants), then survive the final 45 s or
-  remaining round time. Eliminating the other side is still a win condition.
-- **Interference**: a living Traitor can aim at a nearby relay and hold
-  position after pressing K (2.6 s channel). Completed or incomplete relays
-  may be disrupted for 12 s; a completed relay loses its synchronization.
-  Maximum one successful interference per Traitor and two per team, with a
-  35 s team cooldown. Cannot undo a final sealed transmission or sabotage
-  near the round deadline. The case log records interruption, not its author.
-- **Case file** (L): a bounded shared log of confirmed bodies, legitimate
-  gunfire reports, repairs, sabotage and review outcomes. Individual
-  observations require actual proximity, viewing direction, unobstructed
-  line of sight, and no obscuring smoke. Masked shooters aren't magically
-  identified. A living witness can publish their own observation once, with
-  a cooldown. Witnesses are not necessarily perpetrators. DNA indicates a
-  coarse search area, not an exact identity or precise wallhack.
-- **Security review**: living participants may nominate another living
-  participant after an incident is recorded, with at least four living,
-  30 s remaining, and no sealed transmission. An 18-second ceasefire
-  preserves the match timer by extending the deadline once. Vote J to
-  restrict weapons / N to reject. The initial quorum is fixed at
-  two-thirds of living participants, rounded up; abstentions do not lower
-  it. Ballots are private and immutable. A successful vote restricts weapons
-  for 22 s, never kills or verifies a role. Taking 12 incoming damage releases
-  that review restriction (not other recovery/probation locks), so a majority
-  cannot simply execute a restrained player. Two reviews per round, at most
-  one call per player, one nomination per target, 65 s cooldown.
-- **Anti-RDM**: stronger delayed friendly-damage and kill karma penalties,
-  with a self-defense exception. One unjustified friendly kill or 65+
-  unjustified friendly damage triggers 25 s weapon probation after the next
-  briefing. Karma is not updated publicly mid-round. Browser-generated
-  random room-memory key preserves sanctions across rejoining the same
-  room even if the nickname changes. This is best-effort, not an account
-  system or persistent ban: clearing local storage or a server restart can
-  reset it. No key is included in game snapshots.
-- **AI**: bots prefer available weapons and objectives, can cooperate at
-  relays, avoid rushing in front of witnesses, and vote based on known
-  conduct rather than hidden roles. Bots still use the existing navigation
-  and are not substitutes for actual social playtests.
+The default mode emphasizes alibis, investigations, tasks and cooperation. Optional features can be turned off in the host lobby.
 
-Controls: **L** case file, **J/N** vote, **K** Traitor interference, **E** use
-relay or inspect body, **C** equipment shop, T/V voice as before.
+### Roles and bans
+- Innocent, public Detective, hidden Traitor are the core roles. The optional special pack is OFF by default for a cleaner learning experience.
+- Jester (5+ players): wins immediately if another player kills them; cannot inflict damage; immune to grenade, incendiary, Molotov and falling damage. Traitors and Killer recognize the Jester. Jester receives no private hostile identity.
+- Glitch (6+): innocent-aligned; appears as an ally to Traitors but cannot identify them.
+- Killer (9+): independent Monster faction, 135 HP, +8% standard firearm damage, 16% tighter spray/spread, limited red shop without the AWP. Knows the Jester and receives a false green tester result. Must eliminate everyone except Jester before the deadline.
+- Hosts use **Role & item bans** before a match. Innocent/Traitor and basic movement equipment cannot be banned. Detective and the optional roles, shop equipment and normal advanced weapons can be individually disabled. Expanded experimental roles are still isolated in Sandbox.
 
-The original WebSocket server and audio/voice implementation files are
-unchanged. Shared snapshots append Deduction data after existing frame fields.
-All prior Render configuration and npm scripts are included. Use the root
-of the extracted folder as Render's service root. No additional paid services
-or asset generators are required.
+### Tactical scarcity and fair combat
+- Protected 30-second briefing, limited 6-round starter pistol with no reserves, and a rotating, finite supply. Standard pickups have approximately one magazine total across loaded and reserve ammo. One ordinary firearm per person.
+- **Task-earned economy:** complete a task, repair a relay, or verify evidence to earn public supply tokens (cap 2, each activity rewards once). Public stations have shared limited stock; utilities cost 1 and advanced firearms cost 2. Secret role shop credits are separate and cap at 4. Deduction never gives secret credits for kills.
+- **AWP** is only in the Traitor shop: 4 credits, 5 rounds, zero reserve, one per match. One hit to head or body at any practical map distance. No reload, transfer, pickup after death or resupply. Disabled in pistols-only rounds.
+- Standard Deduction bullet damage is scaled to 68%, capped at 55 damage per hit, and the ordinary headshot multiplier is 1.28 (shotguns retain their lower bonus). Original CS 1.6-inspired deterministic recoil curves differ between rifle, SMG and machine gun types; bursts and pauses improve control.
+- Recovery lock: 4.5 seconds after any elimination. Shooting two different unprovoked players within 14 seconds triggers a 5.5-second role-neutral safety lock and a case-file incident. Friendly fire also reduces post-round karma and can trigger next-round weapon probation. No sanction reveals a hidden faction.
+- Limited health stations, armor and non-lethal utility. Lethal gadgets and traps are restricted. C4 is opt-in via item bans: 3 credits, one charge per round, 60–90 second fuse, audible accelerating spatial beep, cover and defusal counterplay. AWP and optional C4 are deliberate exceptions to ordinary arsenal availability.
+
+### Objectives, evidence and discussion
+- Relay repair: E at a terminal, 11.5 seconds alone or 4 seconds with a nearby partner. At 4–7 players synchronize 2 of 3 relays; at 8+ synchronize 3 of 4. Then survive the final transmission window (up to 45 seconds). Eliminating opposing factions also wins when eligible. A timeout without completing signals favors Traitors.
+- Operation minigames: **Frequency calibration**, **Cargo audit**, **Data routing**. Aim at a marked station and press E. Three server-issued choices with short enforced wait times and a one-time reward; moving away, taking damage, firing, or a discussion cancels the challenge. Every role can complete tasks; this does not verify allegiance. Service doors on the new maps accept task-issued keycards and have alternate routes.
+- Traitor interference: K near a relay; stay still for 2.6 seconds. Two maximum per team, 35-second cooldown, once per Traitor. First successful interference also temporarily disables the network for 18 seconds. Two living players can simultaneously hold distant reset switches for 3 seconds to restore it sooner. No instant death for failing; no disruption during final transmission.
+- Physical evidence: identify corpses with E, collect dropped casings (weapon type and age, not shooter), and publish genuine line-of-sight gunfire observations via L. No global real-time death notification. Limited tester has 1–2 charges and a 50-second cooldown; a green result is not guaranteed innocence.
+- Scheduled meetings: 2 evenly spaced discussion ceasefires by default (host may select 0–3). E at the emergency station for one additional discussion per round (host 0–2). 16-second pause, no combat; no role reveal or execution. Communication retains existing proximity voice and room text.
+- Evidence-driven security review: L to nominate after a shared report; two-thirds of living players must approve with J/N. Restricts weapons for 22 seconds rather than killing or verifying a suspect. Receiving 12 damage releases restraint. Limited calls and cooldown.
+- Optional rogue security drones: role-neutral, audible warning, short-range nonlethal damage, disable by shooting. They give a reason to carry a weapon without creating NPC kills that decide the match.
+
+### Map traversal, movement and sound
+- Two pairs of floor-validated **service vents** on every map: E at a hatch, stay still 2.1 seconds, 22-second cooldown. Both ends sound a spatial alarm, exit occupancy cancels, weapons blocked during travel, no vent use during ceasefires.
+- Left Alt: silent walking at 1.85 m/s. Shift: sprint. X: crouch. Normal footsteps are positional and wall-occluded. Silent walking excludes verified slow grounded movement from player footstep effects; faster running/jumping cannot spoof silence. Reload handling emits a positional cue to nearby players. C4 uses accelerating positional beeps.
+- Original new maps: **Signal Freight Depot**, **Meridian Annex**, **Breakwater Station**. Each uses alternate cross passages, distributed cover, 17 player starts, and spaced interactables. The previous 20 maps remain; no new Workshop maps are copied.
+- Voice chat and WebSocket signaling are untouched: `server.js` and `public/audio.js` are byte-identical to 0.20. Existing voice, radio and spectator modes remain as before. No jammers or new voice routing.
+
+### Controls
+WASD move · X crouch · Shift sprint · Alt silent walk · LMB fire · RMB aim · R reload · E interact/task/vent · C role shop · K interfere · L case file · J/N review ballot · T proximity voice · V Traitor radio.
+
+### Run locally / Render
+Extract the whole archive and run in the folder containing package.json:
+```bash
+npm run install
+npm run start
+```
+Open http://localhost:3000 (or the port shown by the server). Render: Web Service, root = folder containing package.json; build command `npm run install`, start command `npm run start`, health check `/health`. Existing Render and keep-alive settings are included. `npm test` runs the automated regression suite.
+
+The older release notes below describe historical modes and assets; the current rules above take precedence. Browser visuals, live play balance and real microphones need a multiplayer playtest.
 
 ## Balanced rules and tactical costume update (v0.19.0)
 

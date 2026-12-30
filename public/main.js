@@ -1,3 +1,4 @@
+import { blackoutActive } from './tactics.js'
 import { deductionEnabled, deductionShops, deductionGrenades, councilReasons, combatLock } from './deduction.js'
 import { balancedRoles, balancedShops, balancedUtility, costFor } from './balance.js'
 import {
@@ -15,13 +16,13 @@ import { decodeFrame } from './frames.js'
 import { scope, zoomable, isCursorWarp } from './handling.js'
 import { firearms, automaticGun } from './arsenal.js'
 import { icon } from './icons.js'
-import { Comms } from './audio.js'
+import { Comms, classicReloads } from './audio.js'
 import { skinCatalog, validSkin } from './skins.js'
 import { tacticalGrenades, isTactical, flashOpacity } from './grenades.js'
 import {
   training,
   areas,
-  maps,
+  maps, isImportedMap, toggleRoles, toggleItems,
   roles,
   hats,
   colors,
@@ -77,6 +78,7 @@ const controlRows = [
   ['Jump / crouch', 'Space · X'],
   ['Lean left / right', 'Q · E'],
   ['Interact / search / pick up', 'E'],
+  ['Silent walk', 'Left Alt · hold'],
   ['Aim / fire / reload', 'RMB · LMB · R'],
   ['Choose / holster gear', '0–9 · Wheel · Y'],
   ['Magneto-stick', '0'],
@@ -85,6 +87,7 @@ const controlRows = [
   ['Carry or throw / rotate / drop', 'LMB · R · RMB'],
   ['Toggle flashlight', 'F'],
   ['Equipment shop', 'C'],
+  ['Traitor tactics / disguise', 'P'],
   ['Role ability / share purchased gear', 'H · B'],
   ['Vote yes / no', 'J · N'],
   ['Case file / security review', 'L'],
@@ -160,7 +163,7 @@ const roleCards = () =>
     .join('')
 const deviceCatalog = () =>
   '<div class="shop">' +
-  Object.entries({...Object.fromEntries([...new Set([...Object.values(balancedShops).flat(),'scanner'])].filter(id=>gear[id]).map(id=>[id,{name:gear[id][0],description:gear[id][1],kind:'Equipment',shop:balancedShops.red.includes(id)?'Traitor':'Detective'}])),...expandedGear})
+  Object.entries({...Object.fromEntries([...new Set([...Object.values(balancedShops).flat(),'scanner','shapeshift'])].filter(id=>gear[id]).map(id=>[id,{name:gear[id][0],description:gear[id][1],kind:'Equipment',shop:balancedShops.red.includes(id)||id==='shapeshift'?'Traitor':'Detective'}])),...expandedGear})
     .filter(([id]) => state?.settings?.sandbox || id==='scanner' || ((state?.settings?.deduction??true)?deductionGrenades.includes(id)||Object.values(deductionShops).some(list=>list.includes(id)):balancedUtility.includes(id)||Object.values(balancedShops).some(list=>list.includes(id))))
     .map(
       ([id, g]) =>
@@ -333,6 +336,12 @@ function connect() {
       note(m.text)
     } else if (m.type === 'chat') chat(m)
     else if (m.type === 'evidence') evidence(m.details)
+    else if (m.type === 'supply') supplyMenu(m)
+    else if (m.type === 'task') taskMenu(m)
+    else if (m.type === 'taskComplete'){if(dialog==='task')close();}
+    else if (m.type==='powerTask')powerMenu(m)
+    else if (m.type==='powerComplete'&&dialog==='power')close()
+    else if(m.type==='reloadSound'&&view&&inGame){const c=view.cam.position,d=Math.hypot(m.pos[0]-c.x,m.pos[1]-c.y,m.pos[2]-c.z);if(d<20){const spatial={x:m.pos[0],y:m.pos[1]+1,z:m.pos[2],distance:d,blocked:view.occluded(c,c.clone().fromArray(m.pos)),refDistance:1.6,rolloff:1.5};const sounds=classicReloads[m.weapon]||['generic_reload'];sounds.forEach((name,i)=>{if(!audio.sample(name,.39,i?m.duration/1000*.68:0,spatial,1))audio.noise(.1,.08,3100,spatial,1)})}}
     else if (m.type === 'wires') wires(m)
     else if (m.type === 'camera' && view) view.cameraFeed = 0
     else if (m.type === 'hurt' && view) {
@@ -549,7 +558,7 @@ function manual(tab) {
                   )
                   .join('') +
                 '<p>Traitors can open secured panels and operate traps. The original three maps feature concealed passages and vents. Imported maps include a secured operations room with CCTV and a localized gas trap.</p>'
-              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Repair the signal relays with E and survive the final transmission window, or eliminate the other team. If the relays are not synchronized by the deadline, Traitors win. Check bodies with E, compare witnesses, and question suspicious callouts over voice. Deduction seals role testers and lethal map traps; older modes retain them. Press L for the case file, publish witnessed gunfire, and request a bounded security review. Press J or N to vote. A successful review restricts weapons temporarily, not a role or life.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Deduction uses three core roles, a 30-second briefing ceasefire, paired relay repairs, scarce ammunition and temporary weapon restrictions. Traitors can use K near relays to disrupt progress. Balanced mode can include optional support roles. Friendly damage and kills reduce karma after the round, preventing public karma from revealing hidden roles. Expanded roles and experimental items require Sandbox.</p></div>'
+              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Repair the signal relays with E and survive the final transmission window, or eliminate the other team. If the relays are not synchronized by the deadline, Traitors win. Check bodies with E, compare witnesses, and question suspicious callouts over voice. Deduction limits tester charges and disables lethal map traps. A green scan is not proof of innocence. Press L for the case file, publish witnessed gunfire, and request a bounded security review. Press J or N to vote. A successful review restricts weapons temporarily, not a role or life.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Deduction uses three core roles with optional Jester, Glitch and Killer, scheduled discussions, audible two-way vents and a 30-second briefing ceasefire, paired relay repairs, scarce ammunition and temporary weapon restrictions. Traitors can use K near relays to disrupt progress. Complete relay repairs and verify physical evidence to earn public supply tokens. Visit a supply station to buy scarce equipment. Role and item bans are host-controlled. Friendly damage and kills reduce karma after the round, preventing public karma from revealing hidden roles. Expanded roles and experimental items require Sandbox.</p></div>'
   $('#sub').innerHTML =
     '<div class="panel col"><div class="spread"><h2>Field manual</h2>' +
     action('play', icon('close'), 'square') +
@@ -570,6 +579,7 @@ function release() {
   if (inGame && state) transmit()
 }
 function modal(id, title, body, wide = false, locked = false) {
+  if(dialog==='power'&&id!=='power')send({type:'powerCancel'})
   dialog = id
   release()
   if (document.pointerLockElement) document.exitPointerLock()
@@ -585,6 +595,7 @@ function modal(id, title, body, wide = false, locked = false) {
   $('#dialog').scrollTop = 0
 }
 function close(capture = true) {
+  if(dialog==='power')send({type:'powerCancel'})
   if (dialog === 'inspect') {
     previewToken++
     stopPreview?.()
@@ -765,7 +776,7 @@ function lobby() {
   }
   $('#count').textContent = 'Players   ' + s.roster.length + ' / ' + m.max
   const solo = host && s.roster.filter((p) => !p.bot).length === 1 && m.bots
-  if (m.map >= 3) loadImported(m.map).catch(() => {})
+  if (isImportedMap(m.map)) loadImported(m.map).catch(() => {})
   const key = JSON.stringify(m) + solo
   if (
     key === controlsHash ||
@@ -803,9 +814,11 @@ function lobby() {
       toggle('expandedGear','Expanded gadgets & grenades')+
       (host?action('expansion','Configure sandbox utilities','secondary'):tag('Host controls sandbox rules'))
       : toggle('deduction','Deduction rules · recommended')+
-      (m.deduction ? '<small class="tag">Protected briefing · scarce weapons · co-op relays · evidence review</small>'
+      (m.deduction ? toggle('special','Optional Jester / Glitch / Killer')+toggle('strictEconomy','Task-earned supply economy')+toggle('tasks','Interactive operation tasks')+toggle('vents','Audible service vents')+toggle('security','Rogue security drones')+range('meetingCount','Scheduled discussions',0,3,'')+range('emergencyLimit','Emergency calls per match',0,2,'')+'<small class="tag">Protected briefing · scarce weapons · co-op relays · evidence review</small>'
        :toggle('objectives','Relay objective · prevent camping')+toggle('special','Optional support role (8+ players)')+
       '<small class="tag">Balanced · limited ammo and equipment</small>')) +
+    (!m.sandbox&&host?action('bans','Role & item bans','secondary'):'')+
+    toggle('doorSabotage','Traitor remote doors') + toggle('electricalSabotage','Traitor electrical sabotage') +
     toggle('mutators', 'Random round mutators') +
     (deductionEnabled(m)?'<small class="tag">Anti-RDM karma is required in Deduction.</small>':toggle('karma', m.sandbox?'Karma damage scaling':'Anti-RDM karma')) +
     toggle('global', 'Global voice') +
@@ -815,12 +828,50 @@ function lobby() {
       ? row(
           'Solo practice role',
           '<select id="set-soloRole">' +
-            training.map((r,i)=>[r,i]).filter(([r,i])=>m.sandbox?(m.special?(m.expanded||i<7):i<4):(i<4||(m.special&&balancedRoles.includes(r))))
+            training.map((r,i)=>[r,i]).filter(([r,i])=>m.sandbox?(m.special?(m.expanded||i<7):i<4):((i<4||(m.special&&balancedRoles.includes(r)))&&m.roleWeights?.[r]!==0))
               .map(([r,i])=>'<option value="'+i+'" '+(i===m.soloRole?'selected':'')+'>'+safe(r)+'</option>').join('') +
             '</select>',
         )
       : '')
   if (!host) for (let n of $$('#settingsList input,#settingsList select')) n.disabled = true
+}
+function banSettings(){
+  const m=state?.settings;if(!m||state.phase!=='lobby'||state.host!==state.me.id)return
+  const roster=['Detective','Jester','Glitch','Killer',...(m.deduction?[]:['Deputy','Informant'])]
+  modal('bans','Pre-match bans','<p>Innocent and Traitor are required. Optional role pack must also be enabled. Jester 5+, Glitch 6+, Killer 9+ players. Disabled items cannot spawn, be picked up, or be purchased.</p><h4>Roles</h4><div class="config-grid">'+roster.map(r=>'<label class="config-entry"><span><b>'+safe(r)+'</b><small>'+safe(roles[r][1])+'</small></span><input type="checkbox" data-role-ban="'+safe(r)+'" '+(m.roleWeights?.[r]!==0?'checked':'')+'></label>').join('')+'</div><h4>Equipment</h4><div class="config-grid">'+toggleItems.filter(id=>m.deduction?[...deductionShops.red,...deductionShops.blue,...deductionGrenades,'scanner','sniper','shapeshift','c4_bomb',...Object.keys(firearms)].includes(id):[...balancedShops.red,...balancedShops.blue,...balancedUtility,'scanner','sniper','shapeshift',...Object.keys(firearms)].includes(id)).map(id=>'<label class="config-entry"><span>'+safe(label(id))+'</span><input type="checkbox" data-gear-toggle="'+safe(id)+'" '+((m.deduction&&id==='c4_bomb'?m.itemToggles?.[id]===true:m.itemToggles?.[id]!==false)?'checked':'')+'></label>').join('')+'</div>'+action('applyBans','Apply bans','primary'),true)
+}
+function taskMenu(m){
+  modal('task',safe(m.title)+' · '+m.step+'/'+m.total,'<p>Stay within reach of the terminal. Every role can complete tasks.</p><h4>'+safe(m.prompt)+'</h4><div class="guess-grid">'+m.options.map((o,i)=>action('taskAnswer:'+m.nonce+','+i,safe(o),'primary')).join('')+'</div><small>Wait for the reader to settle (brief server-enforced delay). Taking damage or leaving cancels the task.</small>')
+  const buttons=$$('[data-action^="taskAnswer:"]');for(const b of buttons)b.disabled=true;setTimeout(()=>{for(const b of buttons)if(b.isConnected)b.disabled=false},Math.max(0,m.ready-m.now)+150)
+}
+function powerMenu(m){
+  if(!inGame||!state?.me.alive)return
+  const names=['Lighting','Auxiliary','Distribution','Safety','Main circuit']
+  const match=m.goal===m.value
+  modal('power','Restore electrical power','<p>Match each breaker to its target position, then restore the circuit. Stay near the panel; damage or moving away interrupts repair.</p>'+
+    '<div class="breaker-list">'+names.map((name,i)=>{
+      const target=!!(m.goal&(1<<i)),actual=!!(m.value&(1<<i))
+      return '<div class="breaker-row"><div><b>'+name+'</b><small>Target: '+(target?'ON':'OFF')+'</small></div><button data-action="power:'+m.nonce+','+i+'" class="breaker-switch '+(actual?'on':'')+'" aria-label="Toggle '+name+'">'+(actual?'ON':'OFF')+'</button><span class="breaker-status '+(actual===target?'match':'')+'">'+(actual===target?'MATCH':'MISMATCH')+'</span></div>'
+    }).join('')+'</div><button class="primary" data-action="power:'+m.nonce+',-1" '+(!match||m.now<m.ready?'disabled':'')+'>Restore power</button><small class="tag">Power also restores automatically after the sabotage expires.</small>')
+  const confirm=$('[data-action="power:'+m.nonce+',-1"]')
+  if(match&&confirm&&m.now<m.ready)setTimeout(()=>{if(confirm.isConnected)confirm.disabled=false},m.ready-m.now+100)
+}
+function tacticsMenu(){
+  const s=state,p=s?.me,t=p?.tactics
+  if(!t||!p.alive)return note('Only living Traitors can use tactical deception.')
+  const secs=n=>Math.max(0,Math.ceil((n-s.now)/1000))
+  const enabled=(key,caption,ok,cls='secondary')=>'<button class="'+cls+'" data-action="'+key+'" '+(ok?'':'disabled')+'>'+caption+'</button>'
+  const targets=s.roster.filter(q=>q.id!==p.id&&q.pos&&q.state==='Alive')
+  const shape=t.shapeUntil>s.now?'<p>Disguised · '+secs(t.shapeUntil)+'s remaining.</p>'+action('stopShape','Restore my appearance','secondary'):
+      t.shapeUsed?'<p>Disguise used this round.</p>':t.shapeOwned?
+      '<p>Copy the selected player’s current true outward profile for 30 seconds. Your role, voice and evidence stay unchanged.</p><select id="shapeTarget" aria-label="Disguise target">'+targets.map(q=>'<option value="'+safe(q.id)+'">'+safe(q.name)+'</option>').join('')+'</select>'+enabled('activateShape','Activate disguise',t.allowed&&targets.length>0,'primary'):
+      '<p>Purchase in your Traitor equipment shop · 2 credits · one use.</p>'+action('openTacticShop','Open equipment shop','secondary')
+  const doorList=t.doorEnabled?(t.doors.length?t.doors.map(d=>'<div class="tactical-door"><div><b>'+safe(d.name)+'</b><small>'+Math.round(d.x)+', '+Math.round(d.z)+' · '+(d.lockedUntil>s.now?'LOCKED '+secs(d.lockedUntil)+'s':d.open?'OPEN':'CLOSED')+'</small></div><div>'+enabled('tacticDoor:'+d.id+',lock','Lock',t.allowed&&s.now>=t.doorReady&&d.lockedUntil<=s.now)+enabled('tacticDoor:'+d.id+',open','Open',t.allowed&&(!d.open)&&(s.now>=t.doorReady||d.lockedUntil>s.now))+'</div></div>').join(''):'<p>No controllable service doors on this map.</p>'):'<p>Disabled by host.</p>'
+  const power=t.electricalEnabled?(t.blackoutUsed?'<p>Electrical sabotage used this round.</p>':'<p>Reduce everyone’s visibility to 5 m for up to 30 seconds. Anyone can restore power at the breaker panel.</p>'+enabled('tacticBlackout','Cut electrical power · free',t.allowed,'primary')):'<p>Electrical sabotage unavailable.</p>'
+  modal('tactics','Traitor tactics','<div class="tactics-section"><h4>Shapeshifter</h4>'+shape+'</div><div class="tactics-section"><h4>Remote doors · free</h4><p>Locks reopen after 8s. Shared 25s cooldown'+(t.doorReady>s.now?' · '+secs(t.doorReady)+'s remaining':'')+'.</p><div class="tactical-doors">'+doorList+'</div></div><div class="tactics-section"><h4>Electrical · one free team use</h4>'+power+'</div>'+(!t.allowed?'<p class="tag">Unavailable during briefing, meetings or weapon restrictions.</p>':''),true)
+}
+function supplyMenu(m){
+  modal('supply','Public supply station · '+m.tokens+' tokens','<p>Earn supply tokens through relay repairs, evidence collection or completing an operation task. Stock is shared by every role and finite.</p><div class="shop">'+(m.items.length?m.items.map(o=>'<button data-action="supplyBuy:'+o.id+'" '+(m.tokens<o.cost?'disabled':'')+'><div><strong>'+safe(label(o.item))+' · '+o.cost+' tokens</strong><small>Limited shared stock</small></div></button>').join(''):'<p>Stock exhausted.</p>')+'</div>',true)
 }
 function expansionSettings() {
   const m = state?.settings
@@ -855,13 +906,13 @@ function expansionSettings() {
       )
     })
     .join('')
-  const items = itemNames
+  const items = [...itemNames,'shapeshift']
     .map(
       (id) =>
         '<label class="config-entry"><span><b>' +
-        safe(expandedGear[id].name) +
+        safe(expandedGear[id]?.name||gear[id]?.[0]) +
         '</b><small>' +
-        safe(expandedGear[id].description) +
+        safe(expandedGear[id]?.description||gear[id]?.[1]) +
         '</small></span><input type="checkbox" data-gear-toggle="' +
         id +
         '" ' +
@@ -971,7 +1022,7 @@ function update(s) {
     hidden('#chatHint', false)
     lobby()
   } else {
-    if (!inGame && !renderFailed && s.settings.map >= 3) {
+    if (!inGame && !renderFailed && isImportedMap(s.settings.map)) {
       if (!loadingMap) {
         const token = (loadingMap = { code: s.code, round: s.round, map: s.settings.map })
         note('Loading ' + maps[token.map] + '…')
@@ -1064,7 +1115,7 @@ function update(s) {
         audio.land(Math.min(1.5, Math.abs(localGround.vy) / 6))
       localGround = s.me.alive ? { ground: grounded, vy: s.me.motion?.[3] || 0 } : null
       audio.listener(view.cam)
-      audio.footsteps(s, view.cam.position, (pos) =>
+      audio.footsteps({...s,roster:s.roster.filter(q=>!q.silent)}, view.cam.position, (pos) =>
         view.blocked([view.cam.position.x, view.cam.position.y - 1.3, view.cam.position.z], pos),
       )
       audio.devices(s, view.cam.position, (p) =>
@@ -1102,9 +1153,9 @@ function hud(s) {
   )
   write(
     'objective',
-    s.deduction?.council ? 'SECURITY REVIEW · CEASEFIRE · J / N TO VOTE'
+    s.deduction?.council ? (s.deduction.council.kind==='meeting'?'DISCUSSION · CEASEFIRE · COMPARE ACCOUNTS':'SECURITY REVIEW · CEASEFIRE · J / N TO VOTE')
       : s.deduction?.briefingUntil>s.now ? 'BRIEFING · NO COMBAT · '+Math.ceil((s.deduction.briefingUntil-s.now)/1000)+'s'
-      : p.social?.sabotageUntil>s.now ? 'INTERFERING WITH RELAY · '+Math.ceil((p.social.sabotageUntil-s.now)/1000)+'s'
+      : s.deduction?.outageUntil>s.now?'NETWORK OUTAGE · RESET A + B · '+Math.ceil((s.deduction.outageUntil-s.now)/1000)+'s':p.social?.ventUntil>s.now?'VENT TRANSIT · STAY STILL': p.social?.sabotageUntil>s.now ? 'INTERFERING WITH RELAY · '+Math.ceil((p.social.sabotageUntil-s.now)/1000)+'s'
       : p.social?.lockUntil>s.now ? 'WEAPONS RESTRICTED · '+Math.ceil((p.social.lockUntil-s.now)/1000)+'s'
       : s.tested
       ? 'TEST · ' + s.tested.name + '  /  ' + (s.tested.red ? 'RED' : 'GREEN')
@@ -1155,6 +1206,8 @@ function hud(s) {
       (ability?.status?.length
         ? '<small class="effect-status">' + safe(ability.status.join(' · ')) + '</small>'
         : '') +
+      (p.alive&&p.tactics?'<small><b>P · TRAITOR TACTICS</b>'+(p.tactics.shapeUntil>s.now?' · disguise '+Math.ceil((p.tactics.shapeUntil-s.now)/1000)+'s':'')+'</small>':'') +
+      (p.alive&&blackoutActive(s)?'<small class="effect-status">POWER FAILURE · '+Math.ceil((s.tactics.blackoutUntil-s.now)/1000)+'s · E at Electrical panel (purple map marker)</small>':'') +
       (s.event
         ? '<small>EVENT · ' +
           safe(s.event.name) +
@@ -1172,9 +1225,9 @@ function hud(s) {
           '</small>'
         : '') +
       (s.deduction&&p.alive
-        ? '<small><b>L · CASE FILE</b> · '+s.deduction.records.length+' records'+
+        ? '<small><b>L · CASE FILE</b> · '+s.deduction.records.length+' records · '+(p.social?.tokens||0)+' supply tokens'+(s.deduction.nextMeeting>s.now?' · discussion in '+Math.ceil((s.deduction.nextMeeting-s.now)/1000)+'s':'')+' · '+s.deduction.emergencyLeft+' emergency calls'+
         (p.social?.canSabotage?' · K near relay to interfere':'')+'</small>'+
-        (s.deduction.council?'<small class="effect-status">Review: '+safe(s.roster.find(q=>q.id===s.deduction.council.target)?.name||'Departed player')+
+        (s.deduction.council?.kind==='meeting'?'<small class="effect-status">'+safe(s.deduction.council.reason)+' · compare reports in local voice or text.</small>':s.deduction.council?'<small class="effect-status">Review: '+safe(s.roster.find(q=>q.id===s.deduction.council.target)?.name||'Departed player')+
          ' · '+safe(s.deduction.council.reason)+' · '+s.deduction.council.cast+'/'+s.deduction.council.eligible+' ballots · '+(p.social?.voted?'Ballot recorded':'J restrict / N reject')+'</small>':'')
         :''),
     true,
@@ -1182,7 +1235,7 @@ function hud(s) {
   if(dialog==='case')refreshCase(s)
 
   write('unit', p.alive ? 'HP' : 'Ectoplasm')
-  write('ammo', p.alive && capacity ? (shotBudget ?? p.ammo) + ' / ' + (s.settings.sandbox?capacity:(p.reserve??0)) : '')
+  write('ammo', p.alive && capacity ? (shotBudget ?? p.ammo) + ' / ' + (id==='sniper'?0:s.settings.sandbox?capacity:(p.reserve??0)) : '')
   const setBar = (selector, value) => {
     if (writes.get(selector) !== value) {
       $(selector).style.transform = 'scaleX(' + value / 100 + ')'
@@ -1301,10 +1354,10 @@ function refreshCase(s) {
     (Number.isFinite(e.observedAt)?'<small>Observed at '+time(e.observedAt)+'</small>':'')+'</article>').join('')||'<p class="sm">No incidents reported yet.</p>',true)
   write('casePrivate',(p.social?.observations||[]).slice().reverse().map(o=>'<article><div class="case-meta">'+time(o.at)+'</div><p>'+safe(o.text)+'</p>'+
     (o.published?tag('Published'):p.alive?action('publishObs:'+o.id,'Publish observation','chip'):'')+'</article>').join('')||'<p class="sm">Witness gunfire directly to record an observation. Reports identify conduct, not allegiance.</p>',true)
-  write('caseStatus',c?'Ceasefire · '+Math.ceil((c.end-s.now)/1000)+'s · '+c.cast+'/'+c.eligible+' ballots. Discuss in proximity voice or room text chat.':
+  write('caseStatus',c?'Ceasefire · '+Math.ceil((c.end-s.now)/1000)+'s · '+(c.kind==='meeting'?'Discussion only.':c.cast+'/'+c.eligible+' ballots.')+' Discuss in proximity voice or room text chat.':
     d.briefingUntil>s.now?'Protected briefing · '+Math.ceil((d.briefingUntil-s.now)/1000)+'s · talk and gather resources.':
     'Reviews remaining: '+d.reviewsLeft+' · '+(d.reviewReady>s.now?'Cooldown '+Math.ceil((d.reviewReady-s.now)/1000)+'s':'Evidence required to nominate.'),false)
-  if($('#caseVote'))write('caseVote',c&&p.alive?'<div class="case-ballot"><b>Review '+safe(s.roster.find(q=>q.id===c.target)?.name||'Departed player')+'</b><p>'+safe(c.reason)+' · '+c.threshold+' votes required.</p>'+
+  if($('#caseVote'))write('caseVote',c&&c.kind!=='meeting'&&p.alive?'<div class="case-ballot"><b>Review '+safe(s.roster.find(q=>q.id===c.target)?.name||'Departed player')+'</b><p>'+safe(c.reason)+' · '+c.threshold+' votes required.</p>'+
     (p.social?.voted?tag('Your ballot is recorded'):action('reviewVote:yes','Restrict weapons · J','primary')+action('reviewVote:no','Reject · N','secondary'))+'</div>':'',true)
   const btn=$('[data-action=callReview]')
   if(btn)btn.disabled=!p.alive||!!c||d.briefingUntil>s.now||d.reviewReady>s.now||d.reviewsLeft<=0||p.social?.called||s.objective?.sent||s.end-s.now<30000||
@@ -1326,15 +1379,15 @@ function shop() {
             '" ' +
             (p.inv.includes(id) ||
             p.credits < costFor(id,state.settings) || p.purchased?.includes(id) ||
-            (id === 'newton_launcher' && state.mod === mutations[3])
+            (['newton_launcher','sniper'].includes(id) && state.mod === mutations[3])
               ? 'disabled'
               : '') +
             '>' +
-            icon(id === 'health_station' ? 'cross' : expandedGear[id] ? 'bag' : id) +
+            icon(id === 'health_station' ? 'cross' : id==='shapeshift'?'watch':expandedGear[id] ? 'bag' : id) +
             '<div><strong>' +
             label(id) +
             ' · ' +
-            (p.inv.includes(id) ? 'Owned' : p.purchased?.includes(id) ? 'Used' : costFor(id,state.settings)+' CR') +
+            (id==='shapeshift'&&p.tactics?.shapeOwned&&!p.tactics?.shapeUsed?'Owned · P':p.inv.includes(id) ? 'Owned' : p.purchased?.includes(id) ? 'Used' : costFor(id,state.settings)+' CR') +
             '</strong><small>' +
             gear[id][1] +
             '</small></div></button>',
@@ -1627,6 +1680,16 @@ async function handle(a) {
   if (key === 'sound') toggleSound()
   if (key === 'settings') settings()
   if (key === 'expansion') expansionSettings()
+  if(key==='bans')banSettings()
+  if(key==='applyBans'&&state?.host===state?.me?.id&&state.phase==='lobby'){send({type:'config',settings:{roleWeights:Object.fromEntries($$('[data-role-ban]').map(e=>[e.dataset.roleBan,e.checked?100:0])),itemToggles:Object.fromEntries($$('[data-gear-toggle]').map(e=>[e.dataset.gearToggle,e.checked]))}});controlsHash='';close(false)}
+  if(key==='power'){const [nonce,index]=v.split(',').map(Number);send({type:'powerSwitch',nonce,index});return}
+  if(key==='openTacticShop'){shop();return}
+  if(key==='activateShape'){const target=$('#shapeTarget')?.value;if(target)send({type:'tactic',action:'shape',target});close();return}
+  if(key==='stopShape'){send({type:'tactic',action:'unshape'});close();return}
+  if(key==='tacticDoor'){const [id,command]=v.split(',');send({type:'tactic',action:'door',id:Number(id),command});close();return}
+  if(key==='tacticBlackout'){send({type:'tactic',action:'blackout'});close();return}
+  if(key==='taskAnswer'){const [nonce,answer]=v.split(',').map(Number);send({type:'taskAnswer',nonce,answer})}
+  if(key==='supplyBuy'){send({type:'supplyBuy',id:Number(v)});close()}
   if (key === 'weightsOff' || key === 'weightsDefault')
     for (const el of $$('[data-role-weight]')) el.value = key === 'weightsOff' ? 0 : 60
   if (key === 'itemsOn' || key === 'itemsOff')
@@ -1671,7 +1734,7 @@ async function handle(a) {
   if (key === 'start') {
     const code = state?.code,
       map = state?.settings.map
-    if (map >= 3) {
+    if (isImportedMap(map)) {
       const button = $('[data-action=start]')
       if (button) button.disabled = true
       note('Loading ' + maps[map] + '…')
@@ -1940,6 +2003,8 @@ const movement = new Set([
   'Space',
   'ShiftLeft',
   'ShiftRight',
+  'AltLeft',
+  'AltRight',
   'KeyX',
   'ControlLeft',
   'ControlRight',
@@ -2009,7 +2074,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (!inGame || state.phase === 'post') return
-  if((k==='KeyJ'||k==='KeyN')&&state.deduction?.council&&state.me.alive){send({type:'reviewVote',yes:k==='KeyJ'});return}
+  if((k==='KeyJ'||k==='KeyN')&&state.deduction?.council&&state.deduction.council.kind!=='meeting'&&state.me.alive){send({type:'reviewVote',yes:k==='KeyJ'});return}
   if(k==='KeyL'&&state.deduction){e.preventDefault();if(dialog==='case')close();else if(!dialog)caseFile();return}
   if(k==='KeyK'&&!dialog&&state.deduction&&state.me.social?.canSabotage){transmit();send({type:'interfere'});return}
   if (k === 'Tab') {
@@ -2018,6 +2083,7 @@ document.addEventListener('keydown', (e) => {
     else if (!dialog) board()
     return
   }
+  if(k==='KeyP'){e.preventDefault();if(dialog==='tactics')close();else if(!dialog)tacticsMenu();return}
   if (dialog) {
     if (k === 'KeyC' && dialog === 'shop') close()
     return
@@ -2082,7 +2148,7 @@ document.addEventListener('keydown', (e) => {
     clearTimeout(tapTimer)
     const id = current(),
       cap = guns[id]?.[3]
-    if (cap && state.me.ammo < cap && (state.settings.sandbox||state.me.reserve>0) && !state.me.reload && performance.now() - reloadCueAt > 350) {
+    if (id!=='sniper'&&cap && state.me.ammo < cap && (state.settings.sandbox||state.me.reserve>0) && !state.me.reload && performance.now() - reloadCueAt > 350) {
       reloadCueAt = performance.now()
       audio.reload(id, (firearms[id]?.reload ?? 1350) / 1000)
     }
@@ -2117,7 +2183,8 @@ function keys() {
   return {
     f: k('KeyW') - k('KeyS'),
     s: k('KeyD') - k('KeyA'),
-    fast: !!(held.ShiftLeft || held.ShiftRight),
+    fast: !!(held.ShiftLeft || held.ShiftRight)&&!(held.AltLeft||held.AltRight),
+    walk:!!(held.AltLeft||held.AltRight),
     crouch: !!(held.KeyX || held.ControlLeft || held.ControlRight),
     jump: !!held.Space,
     rotate: !!held.KeyR,

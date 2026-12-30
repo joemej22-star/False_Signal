@@ -28,7 +28,7 @@ export function steering(v, input, yaw, crouch, sprint, grounded, dt) {
   const f = input.f || 0,
     s = input.s || 0,
     m = Math.hypot(f, s)
-  const scale = (input.drive || (crouch ? 2.15 : input.aim ? 3.25 : sprint ? 6.5 : 4.25)) / Math.max(1, m)
+  const scale = (input.drive || (crouch ? 2.15 : input.walk ? 1.85 : input.aim ? 3.25 : sprint ? 6.5 : 4.25)) / Math.max(1, m)
   const sin = Math.sin(yaw),
     cos = Math.cos(yaw)
   const x = (s * cos - f * sin) * scale,

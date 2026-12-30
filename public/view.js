@@ -1,3 +1,4 @@
+import { TACTICS, BLACKOUT_COLOR, blackoutActive, visibleProfile } from './tactics.js'
 import {isRegularWeapon,combatLock} from './deduction.js'
 import { sprayFor, sprayIndex } from './combat-extra.js'
 import { expandedGear, detective } from './expansion.js'
@@ -674,8 +675,13 @@ function pose(g, a, t, start = 0) {
   g.position.lerp(pos.fromArray(a, start), t)
   g.quaternion.slerp(rotation.fromArray(a, start + 3).normalize(), t)
 }
+function appearanceKey(q) {
+  const v=visibleProfile(q)
+  return JSON.stringify([v.color,v.hat,v.skin,v.detective??detective(q.role)])
+}
 function actor(q) {
-  let g = outfit(q.color, q.hat, detective(q.role), true, q.skin)
+  const v=visibleProfile(q), det=v.detective??detective(q.role)
+  let g = outfit(v.color, v.hat, det, true, v.skin)
   let bones = ['leftArm', 'rightArm', 'leftLeg', 'rightLeg'].map((n) => g.getObjectByName(n))
   let outline = new T.Mesh(
     new T.CapsuleGeometry(0.356, 1.15, 5, 10),
@@ -697,7 +703,7 @@ function actor(q) {
     track: new PoseTrack(),
     elapsed: 0,
     outline,
-    det: detective(q.role),
+    det, signature: appearanceKey(q),
     animator: makeAnimator(g),
   }
 }
@@ -842,6 +848,9 @@ export class View {
     this.cam.far = imported
       ? Math.max(160, Math.hypot(...this.map.bounds[1].map((v, i) => v - this.map.bounds[0][i])) * 1.1)
       : 160
+    this.normalFar=this.cam.far
+    this.normalBackground=this.scene.background
+    this.blackoutBackground=new T.Color(BLACKOUT_COLOR)
     this.cam.updateProjectionMatrix()
     this.motion.clip = imported
       ? (start, target, open, crouch) => this.clipImported(start, target, open, crouch)
@@ -1044,8 +1053,7 @@ export class View {
     for (let [id, a] of this.actors)
       if (
         !players.get(id)?.pos ||
-        a.det !== detective(players.get(id).role) ||
-        (a.g.userData.costume || '') !== (players.get(id).skin || '') ||
+        a.signature !== appearanceKey(players.get(id)) ||
         (a.g.userData.costume && !a.g.userData.generatedSkin && skinReady(a.g.userData.costume)) ||
         (!a.g.userData.costume && !a.g.userData.classic && classicAvailable('character', a.det ? 'detective' : 'operative'))
       ) {
@@ -1203,7 +1211,7 @@ export class View {
         }
         const mesh = this.items.get(i.key)
         if (i.type && mesh) {
-          if (i.type === 'vehicle') { mesh.userData.vehicleTarget = [i.x,i.y,i.z,i.dir] } else mesh.position.set(i.x, i.y + (['projectile', 'smoke', 'molotov', 'decoy_grenade', 'vehicle','relay'].includes(i.type) ? 0 : 0.34), i.z)
+          if (i.type === 'vehicle') { mesh.userData.vehicleTarget = [i.x,i.y,i.z,i.dir] } else mesh.position.set(i.x, i.y + (['projectile', 'smoke', 'molotov', 'decoy_grenade', 'vehicle','relay','vent','emergency','supply','security','casing','task','reset','power'].includes(i.type) ? 0 : 0.34), i.z)
           if (i.type !== 'vehicle' && Number.isFinite(i.dir)) mesh.rotation.y = i.dir
         }
       }
@@ -1258,7 +1266,7 @@ export class View {
     this.sprayNext = sprayIndex(id, this.sprayWeapon, this.sprayAt, now, this.sprayNext)
     this.sprayWeapon = id
     this.sprayAt = now
-    const amount = kicks[id] || 0.55
+    const amount = (kicks[id] || 0.55)*(this.me?.role==='Killer'?.84:1)
     // Real small aim displacement on local shots, plus deterministic server spray.
     if(local&&guns[id]?.[3]&&this.me?.alive) {
       this.pitch=clamp(this.pitch+amount*.0085,-1.53,1.53)
@@ -1428,13 +1436,14 @@ export class View {
       }
     }
     for(const relay of this.s?.devices||[]) {
-      if(relay.type!=='relay')continue
+      if(relay.type!=='relay'&&!(relay.type==='power'&&blackoutActive(this.s)))continue
       const dx=relay.x-px,dz=relay.z-pz
       const vx=(dx*rx+dz*rz)*scale,vy=-(dx*fx+dz*fz)*scale
       const len=Math.hypot(vx,vy),limit=r-12,factor=len>limit?limit/len:1
-      ctx.fillStyle=relay.blockedUntil>this.s.now?'#ff6650':relay.done?'#72d398':'#f2be63'
+      ctx.fillStyle=relay.type==='power'?'#c6a2ff':relay.blockedUntil>this.s.now?'#ff6650':relay.done?'#72d398':'#f2be63'
       ctx.save();ctx.translate(r+vx*factor,r+vy*factor);ctx.rotate(Math.PI/4)
       ctx.fillRect(-3.2,-3.2,6.4,6.4);ctx.restore()
+      if(relay.type==='power'){ctx.fillStyle='#e1cbff';ctx.font='bold 9px sans-serif';ctx.textAlign='center';ctx.fillText('POWER',r+vx*factor,r+vy*factor-7)}
     }
     // Cardinal compass markers (N, E, S, W) on radar rim
     ctx.font = 'bold 9px sans-serif'
@@ -1521,6 +1530,11 @@ export class View {
       a = this.terrain,
       inFeed = this.cameraFeed >= 0,
       count = 0
+    const blackout=!dead&&blackoutActive(s)
+    const vision=blackout?TACTICS.blackoutRange:Infinity
+    const far=blackout?TACTICS.blackoutRange+.25:this.normalFar
+    if(cam.far!==far){cam.far=far;cam.updateProjectionMatrix()}
+    this.scene.background=blackout?this.blackoutBackground:this.normalBackground
     const third = !dead && !inFeed && !!(view?.shell || view?.ride)
     const renderTime = this.clock.read(now)
     const motor = !dead && !inFeed && view.pos ? this.motion.update(now, dt, keys, motion) : null
@@ -1613,6 +1627,7 @@ export class View {
     const spread = spreadFor(view?.held, speed, view?.c, focus, view?.airborne)
     const n = this.sprayWeapon === view?.held && now - (this.sprayAt || 0) < 430 ? this.sprayNext + 1 : 0
     const pattern = sprayFor(view?.held, n)
+    if(this.me?.role==='Killer'){pattern.yaw*=.84;pattern.pitch*=.84}
     const pixels = innerHeight * 0.5 / Math.tan(cam.fov * Math.PI / 360)
     const shift = 'translate(calc(-50% + ' + (-pattern.yaw * pixels).toFixed(1) + 'px),calc(-50% + ' + (-pattern.pitch * pixels).toFixed(1) + 'px))'
     if (this.crossShift !== shift) hud.cross.style.transform = this.crossShift = shift
@@ -1664,7 +1679,7 @@ export class View {
       nearest = 4.3
     this.hover = null
     const tag = (p, text, color, cls = '') => {
-      if (!dead && smokeObscures(s.devices, orig, p)) return
+      if (orig.distanceTo(p)>vision || (!dead && smokeObscures(s.devices, orig, p))) return
       const ndc = p.project(cam)
       if (ndc.z >= 1 || ndc.z <= 0 || Math.abs(ndc.x) >= 1 || Math.abs(ndc.y) >= 1) return
       let node = this.tags[count++]
@@ -1694,7 +1709,7 @@ export class View {
       if (id === view?.id && third && !view.ride) g.position.set(motor.x,motor.y,motor.z)
       if (q.ride) g.position.y += 0.20
       this.bound.center.copy(g.position).y += 0.92
-      const obscuredBySmoke = !dead && smokeObscures(s.devices, orig, this.bound.center)
+      const obscuredBySmoke = orig.distanceTo(this.bound.center)>vision || (!dead && smokeObscures(s.devices, orig, this.bound.center))
       if (q.flash && id !== view?.id && !obscuredBySmoke) flashes.push(q)
       g.visible = !obscuredBySmoke && (id !== view?.id || inFeed || third) && this.frustum.intersectsSphere(this.bound)
       a.elapsed = Math.min(a.elapsed + dt, 0.12)
@@ -1726,7 +1741,7 @@ export class View {
         let color = q.ally ? '#ff6558' : roles[q.role]?.[0] || '#fff'
         tag(
           head,
-          (q.voice ? '◖  ' : '') + q.name + (detective(q.role) ? '  ✦' : q.ally ? '  ◆' : ''),
+          (q.voice ? '◖  ' : '') + visibleProfile(q).name + (detective(q.role) ? '  ✦' : q.ally ? '  ◆' : ''),
           color,
         )
       }
@@ -1773,10 +1788,11 @@ export class View {
           !this.occluded(orig, pt, u.link ? 0.31 : 0.08)
         ) {
           distance = d
-          control = s.deduction&&['test','trap'].includes(u.type)?'Sealed in Deduction':'E  /  '+u.name
+          const locked=s.tactics?.locks?.find(l=>l.key===u.link&&l.end>s.now)
+          control = locked?'Door locked · '+Math.ceil((locked.end-s.now)/1000)+'s':s.deduction&&u.type==='trap'?'Sealed in Deduction':'E  /  '+u.name
         }
         if (d < 13 && ['test', 'trap', 'secret'].includes(u.type) && !this.occluded(orig, pt, 0.29))
-          tag(pt.clone().add(V(0, 1, 0)), s.deduction&&['test','trap'].includes(u.type)?u.name+' · SEALED':u.name, u.type === 'test' ? '#7ceaff' : '#ff5749')
+          tag(pt.clone().add(V(0, 1, 0)), s.deduction&&u.type==='trap'?u.name+' · SEALED':u.name, u.type === 'test' ? '#7ceaff' : '#ff5749')
       }
       if (!control) {
         let distance = 2.6
@@ -1796,9 +1812,9 @@ export class View {
       }
       for (const b of s.devices) {
         if (['projectile', 'smoke', 'incendiary', 'molotov', 'decoy_grenade'].includes(b.type)) continue
-        const pt = V(b.x, b.y + (b.type==='relay' ? .65 : .25), b.z),
+        const pt = V(b.x, b.y + (['relay','emergency','supply','security','task','reset','power'].includes(b.type) ? .65 : .18), b.z),
           d = orig.distanceTo(pt)
-        if (d > 12 || this.occluded(orig, pt, 0.08)) continue
+        if (d > Math.min(12,vision) || this.occluded(orig, pt, 0.08)) continue
         if (
           b.type === 'bomb' &&
           d < 2.9 &&
@@ -1807,11 +1823,11 @@ export class View {
           control = 'E  /  Defuse charge'
         if (
           b.type !== 'bomb' &&
-          b.type !== 'station' &&
+          b.type !== 'station' && b.type!=='security' &&
           d < 2.9 &&
           (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
         )
-          control = b.type==='relay' ? (b.blockedUntil>s.now?'Relay disrupted · '+Math.ceil((b.blockedUntil-s.now)/1000)+'s':b.done?(me.social?.canSabotage?'K  /  Interfere with signal':'Relay synchronized'):s.deduction?.briefingUntil>s.now?'Repair opens after briefing':me.repair>s.now?'Repair in progress':s.deduction?'E  /  Repair · second player speeds repair'+(me.social?.canSabotage?' · K interfere':''):'E  /  Repair signal relay') : b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : 'E  /  Inspect device'
+          control = b.type==='power'?(blackout?'E / Restore electrical power':'Electrical panel · online'):b.type==='relay' ? (b.blockedUntil>s.now?'Relay disrupted · '+Math.ceil((b.blockedUntil-s.now)/1000)+'s':b.done?(me.social?.canSabotage?'K  /  Interfere with signal':'Relay synchronized'):s.deduction?.briefingUntil>s.now?'Repair opens after briefing':me.repair>s.now?'Repair in progress':s.deduction?'E  /  Repair · second player speeds repair'+(me.social?.canSabotage?' · K interfere':''):'E  /  Repair signal relay') : b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : b.type==='vent'?'E / Vent '+b.item+' · loud · 22s cooldown':b.type==='emergency'?'E / Emergency discussion':b.type==='supply'?'E / Public supply':b.type==='reset'?'E / Network reset '+b.item:b.type==='task'?'E / '+b.item:b.type==='casing'?'E / Collect weapon casing':'E  /  Inspect device'
         pt.y += 0.39
         tag(
           pt,
@@ -1819,8 +1835,8 @@ export class View {
             ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's'
             : b.type === 'station'
               ? 'HEALTH'
-              : b.type==='relay' ? (b.blockedUntil>s.now?'RELAY DISRUPTED':b.done?'RELAY ONLINE':'SIGNAL RELAY') : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : label(b.type),
-          b.type === 'bomb' || b.blockedUntil>s.now ? '#ff6153' : b.type==='relay'&&!b.done?'#f6cb70':'#77ffab',
+              : b.type==='power'?'ELECTRICAL':b.type==='relay' ? (b.blockedUntil>s.now?'RELAY DISRUPTED':b.done?'RELAY ONLINE':'SIGNAL RELAY') : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : b.type==='vent'?'VENT '+b.item:b.type==='emergency'?'EMERGENCY':b.type==='supply'?'SUPPLY':b.type==='security'?'ROGUE DRONE':b.type==='reset'?'RESET '+b.item:b.type==='task'?b.item:b.type==='casing'?'CASING':label(b.type),
+          b.type==='power'&&blackout?'#c6a2ff':b.type === 'bomb' || b.blockedUntil>s.now ? '#ff6153' : b.type==='relay'&&!b.done?'#f6cb70':'#77ffab',
         )
       }
       if (nearest && control) prompt = control
@@ -1895,6 +1911,7 @@ export class View {
           : this.map.imported
             ? 0.006
             : [0.024, 0.027, 0.017][this.theme]
+    if(blackout){this.scene.fog.color.set(BLACKOUT_COLOR);this.scene.fog.density=.43}
     this.r.autoClear = true
     if (this.quality === 'Ultra') {
       try {

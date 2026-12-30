@@ -7,7 +7,7 @@ import { importedMaps } from '../public/map-catalog.js'
 import { existsSync } from 'node:fs'
 
 test('Every entry in the supplied archive is selectable, duplicates share converted data', () => {
-  assert.equal(maps.length, 20)
+  assert.equal(maps.length, 23)
   assert.equal(importedMaps.length, 17)
   assert.equal(new Set(importedMaps.map((x) => x.asset)).size, 16)
   assert.equal(new Set(importedMaps.map((x) => x.source.sha256)).size, 16)
@@ -23,7 +23,7 @@ function place(a, p, x, y, z, target) {
   Object.assign(p, aiming(eye(p), target))
   a.w.step()
 }
-for (let i = 3; i < maps.length; i++) {
+for (let i = 3; i < 3 + importedMaps.length; i++) {
   const item = importedMaps[i - 3]
   test(item.id + ' has 16 usable player starts, collision, loot and TTT controls', (t) => {
     const r = new Room('MAP92', () => {})
@@ -136,7 +136,7 @@ test('Bots can run every imported map with bounded navigation and finite positio
   t.after(() => r.close())
   r.add({ name: 'Observer' })
   r.configure({ bots: true, fillTo: 6, max: 8 })
-  for (let i = 3; i < maps.length; i++) {
+  for (let i = 3; i < 3 + importedMaps.length; i++) {
     r.configure({ map: i })
     r.start()
     const before = r.all.filter((p) => p.bot).map((p) => point(p.x, p.y, p.z))

@@ -186,6 +186,34 @@ function handheld(id) {
 function world(id) {
   const g = new T.Group(),
     c = colors[id] || 0xd9a56e
+  if(id==='vent'){
+    box(g,dark,0,.048,0,1.35,.096,1.1);box(g,metal,0,.105,0,1.2,.055,.98)
+    for(let i=0;i<7;i++)box(g,dark,0,.14,(i-3)*.13,1.03,.025,.063)
+    for(let x of [-.53,.53])box(g,0xe3b54f,x,.15,0,.06,.025,.94,true)
+    return g
+  }
+  if(id==='power'){
+    box(g,dark,0,.08,0,.76,.16,.7);box(g,metal,0,.48,0,.36,.82,.32)
+    box(g,base,0,.92,0,.8,.44,.34);box(g,0x19232b,0,.95,-.187,.69,.34,.035)
+    for(let i=0;i<5;i++){const x=(i-2)*.122;box(g,0x6f7982,x,.95,-.21,.078,.22,.045);box(g,0xf1b64b,x,.99,-.245,.052,.092,.034,true)}
+    box(g,0xe3b54f,0,.72,-.19,.64,.052,.028);orb(g,0x72dcff,.31,1.1,-.21,.035,true)
+    return g
+  }
+  if(id==='emergency'||id==='supply'||id==='task'||id==='reset'){
+    box(g,dark,0,.07,0,.72,.14,.65);box(g,metal,0,.42,0,.29,.72,.29);box(g,base,0,.82,0,.68,.18,.56)
+    if(id==='emergency'){cyl(g,0x8f1e24,0,.96,0,.18,.13);orb(g,0xff453a,0,1.04,0,.105,true)}
+    else{box(g,0x15323b,0,.96,0,.51,.08,.38);box(g,0x5ad2d4,0,1.02,0,.38,.025,.27,true)}
+    return g
+  }
+  if(id==='security'){
+    box(g,dark,0,.15,0,.65,.3,.66);box(g,metal,0,.62,0,.76,.43,.65)
+    orb(g,0xff4a35,0,.67,-.36,.12,true);for(const x of [-.48,.48])cyl(g,0x242f39,x,.63,0,.24,.13)
+    return g
+  }
+  if(id==='casing'){
+    for(let i=0;i<3;i++){const c=cyl(g,0xc4a15a,(i-1)*.12,.03,(i%2)*.12,.035,.115);c.rotation.z=Math.PI/2}
+    return g
+  }
   if(id==='relay'||id==='relay_done'||id==='relay_blocked'){
     const lit=id==='relay_done'?0x6bbd87:id==='relay_blocked'?0xff6650:0xe7b657
     box(g,dark,0,.08,0,.66,.15,.55)

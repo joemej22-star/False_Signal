@@ -1805,3 +1805,19 @@ button.avatar:enabled:hover {
 .case-ballot{padding:12px;background:#33362b;border:1px solid #8c8053;border-radius:7px}
 .case-ballot button{margin:4px 6px 0 0}
 @media(max-width:700px){.case-columns{grid-template-columns:1fr}.case-log{max-height:25vh}}
+
+/* Tactical deception interface */
+.tactics-section { padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,.12) }
+.tactics-section h4 { margin: 0 0 6px }
+.tactics-section p { margin: 5px 0 10px }
+.tactics-section select { max-width: 100%; margin: 0 8px 8px 0 }
+.tactical-doors { max-height: 265px; overflow-y: auto; padding-right: 5px }
+.tactical-door,.breaker-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid rgba(255,255,255,.08) }
+.tactical-door small,.breaker-row small { display:block; opacity:.75; margin-top:3px }
+.tactical-door button { margin: 2px }
+.breaker-list { margin: 14px 0 }
+.breaker-row > div { flex:1 }
+.breaker-switch { min-width: 64px; background:#522b39; border:1px solid #a85c6a; color:#ffccd0 }
+.breaker-switch.on { background:#164f48; border-color:#4ca58b; color:#bcffe5 }
+.breaker-status { font-size:11px; font-weight:700; width:80px; color:#f49b9b; text-align:right }
+.breaker-status.match { color:#93e7bc }

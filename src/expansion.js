@@ -879,7 +879,7 @@ export class Expansion {
         break
       case 'door_locker': {
         const hit = a.aim(p, 5)?.obj
-        if (!hit?.key || ['pit', 'hidden'].includes(hit.key) || hit.key.startsWith('glass'))
+        if (!hit?.key || r.tactics.isLocked(hit.key) || ['pit', 'hidden'].includes(hit.key) || hit.key.startsWith('glass'))
           return this.say(p, 'Aim at an ordinary door.')
         a.toggle(hit.key, false)
         this.locked.set(hit.key, now + 16000)
@@ -1042,7 +1042,7 @@ export class Expansion {
     const q = this.playerTarget(p, 5)
     if (!q || !p.alive || this.r.phase !== 'live') return false
     const id = p.inv[p.slot]
-    if (!p.purchased?.has(id) || q.inv.includes(id) || q.inv.length >= 16)
+    if (id==='sniper'||!p.purchased?.has(id) || q.inv.includes(id) || q.inv.length >= 16)
       return this.say(p, 'Equip a purchased gadget to share it.')
     this.r.give(q, id)
     this.strip(p, id)
@@ -1067,7 +1067,7 @@ export class Expansion {
     if (name === 'Grenade resupply') for (const q of r.living) for (const id of tacticalIds)
       if (q.inv.length < 16 && equipmentAllowed(r.settings, id) && !q.inv.includes(id)) r.give(q, id)
     if (name === 'Full magazines') for (const q of r.living) for (const id of q.inv)
-      if (guns[id]?.[3]) q.ammo[id] = guns[id][3]
+      if (id!=='sniper'&&guns[id]?.[3]) q.ammo[id] = guns[id][3]
     if (name === 'Sudden death') for (const q of r.living) q.hp = 1
     if (name === 'Credit windfall')
       for (const q of r.living)

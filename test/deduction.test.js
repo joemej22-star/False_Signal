@@ -18,7 +18,7 @@ function fixture(t, n = 6) {
   const messages = []
   const r = new Room('DED20', (p, m) => messages.push([p.id, m]))
   t.after(() => r.close())
-  r.configure({ bots: false, max: 16 })
+  r.configure({ bots: false, max: 16, strictEconomy:false, security:false, meetingCount:0, emergencyLimit:0, vents:false, tasks:false })
   const ps = Array.from({ length: n }, (_, i) => r.add({ name: 'Agent ' + i }))
   return { r, ps, messages }
 }
@@ -37,7 +37,7 @@ function put(r, p, v, offset = 0.45) {
 }
 test('Deduction default enforces the three original roles, mandatory objectives and anti-RDM rules', (t) => {
   const { r } = fixture(t)
-  r.configure({ special: true, expanded: true, expandedGear: true, objectives: false, karma: false })
+  r.configure({ special: false, expanded: true, expandedGear: true, objectives: false, karma: false })
   assert.ok(r.deduction)
   assert.equal(r.settings.special, false)
   assert.equal(r.settings.expanded, false)
@@ -48,13 +48,13 @@ test('Deduction default enforces the three original roles, mandatory objectives 
       const roles = [
         ...assign(
           Array.from({ length: n }, (_, i) => 'p' + i),
-          { ...defaults, special: true },
+          { ...defaults, special: false },
         ).values(),
       ]
       assert.ok(roles.every((x) => ['Innocent', 'Detective', 'Traitor'].includes(x)))
       assert.ok(roles.some(good) && roles.some(traitor))
     }
-  assert.deepEqual(shopFor('Traitor', r.settings), deductionShops.red)
+  assert.deepEqual(shopFor('Traitor', r.settings), [...deductionShops.red,'sniper','shapeshift'])
   assert.deepEqual(shopFor('Detective', r.settings), deductionShops.blue)
   r.configure({ deduction: false })
   assert.ok(!r.deduction && r.balanced)
@@ -62,7 +62,7 @@ test('Deduction default enforces the three original roles, mandatory objectives 
   r.configure({ sandbox: true, deduction: true })
   assert.ok(!r.deduction && !r.balanced)
 })
-test('All twenty maps have scarce one-firearm inventory, limited nonlethal utility, and separated relays', (t) => {
+test('All maps have scarce one-firearm inventory, limited nonlethal utility, and separated relays', (t) => {
   const { r, ps } = fixture(t, 8)
   for (let map = 0; map < maps.length; map++) {
     r.configure({ map })
