@@ -1,3 +1,4 @@
+import {isRegularWeapon,combatLock} from './deduction.js'
 import { sprayFor, sprayIndex } from './combat-extra.js'
 import { expandedGear, detective } from './expansion.js'
 import { smokeObscures, insideSmoke } from './grenades.js'
@@ -1154,7 +1155,7 @@ export class View {
           this.phys.delete(id)
         }
     }
-    if (assetsChanged || s.loot !== prev?.loot || s.devices !== prev?.devices) {
+    if (assetsChanged || s.loot !== prev?.loot || s.devices !== prev?.devices || (s.devices||[]).some(d=>d.type==='relay'&&d.blockedUntil>prev?.now&&d.blockedUntil<=s.now)) {
       let items = [
         ...s.loot.map((l) => ({ ...l, key: 'l' + l.id })),
         ...s.devices.map((d) => ({
@@ -1167,7 +1168,7 @@ export class View {
                 ? 'health_station'
                 : ['projectile', 'vehicle'].includes(d.type)
                   ? d.item || 'incendiary'
-                  : d.type === 'relay' ? (d.done?'relay_done':'relay') : d.type,
+                  : d.type === 'relay' ? (d.blockedUntil>s.now?'relay_blocked':d.done?'relay_done':'relay') : d.type,
         })),
       ]
       const present = new Set(items.map((i) => i.key))
@@ -1431,7 +1432,7 @@ export class View {
       const dx=relay.x-px,dz=relay.z-pz
       const vx=(dx*rx+dz*rz)*scale,vy=-(dx*fx+dz*fz)*scale
       const len=Math.hypot(vx,vy),limit=r-12,factor=len>limit?limit/len:1
-      ctx.fillStyle=relay.done?'#72d398':'#f2be63'
+      ctx.fillStyle=relay.blockedUntil>this.s.now?'#ff6650':relay.done?'#72d398':'#f2be63'
       ctx.save();ctx.translate(r+vx*factor,r+vy*factor);ctx.rotate(Math.PI/4)
       ctx.fillRect(-3.2,-3.2,6.4,6.4);ctx.restore()
     }
@@ -1772,10 +1773,10 @@ export class View {
           !this.occluded(orig, pt, u.link ? 0.31 : 0.08)
         ) {
           distance = d
-          control = 'E  /  ' + u.name
+          control = s.deduction&&['test','trap'].includes(u.type)?'Sealed in Deduction':'E  /  '+u.name
         }
         if (d < 13 && ['test', 'trap', 'secret'].includes(u.type) && !this.occluded(orig, pt, 0.29))
-          tag(pt.clone().add(V(0, 1, 0)), u.name, u.type === 'test' ? '#7ceaff' : '#ff5749')
+          tag(pt.clone().add(V(0, 1, 0)), s.deduction&&['test','trap'].includes(u.type)?u.name+' · SEALED':u.name, u.type === 'test' ? '#7ceaff' : '#ff5749')
       }
       if (!control) {
         let distance = 2.6
@@ -1783,7 +1784,7 @@ export class View {
           const d = Math.hypot(view.pos[0] - l.x, view.pos[1] - l.y, view.pos[2] - l.z)
           if (d < distance && !this.occluded(orig, V(l.x, l.y + 0.4, l.z))) {
             distance = d
-            const carried = firearms[l.item]
+            const carried = s.deduction&&isRegularWeapon(l.item,firearms) ? me.inv.find(id=>isRegularWeapon(id,firearms)) : firearms[l.item]
               ? me.inv.find((id) => firearms[id] && isPistol(id) === isPistol(l.item))
               : null
             control =
@@ -1810,7 +1811,7 @@ export class View {
           d < 2.9 &&
           (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
         )
-          control = b.type==='relay' ? (b.done?'Relay synchronized':me.repair>s.now?'Repair in progress':'E  /  Repair signal relay') : b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : 'E  /  Inspect device'
+          control = b.type==='relay' ? (b.blockedUntil>s.now?'Relay disrupted · '+Math.ceil((b.blockedUntil-s.now)/1000)+'s':b.done?(me.social?.canSabotage?'K  /  Interfere with signal':'Relay synchronized'):s.deduction?.briefingUntil>s.now?'Repair opens after briefing':me.repair>s.now?'Repair in progress':s.deduction?'E  /  Repair · second player speeds repair'+(me.social?.canSabotage?' · K interfere':''):'E  /  Repair signal relay') : b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : 'E  /  Inspect device'
         pt.y += 0.39
         tag(
           pt,
@@ -1818,8 +1819,8 @@ export class View {
             ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's'
             : b.type === 'station'
               ? 'HEALTH'
-              : b.type==='relay' ? (b.done?'RELAY ONLINE':'SIGNAL RELAY') : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : label(b.type),
-          b.type === 'bomb' ? '#ff6153' : b.type==='relay'&&!b.done?'#f6cb70':'#77ffab',
+              : b.type==='relay' ? (b.blockedUntil>s.now?'RELAY DISRUPTED':b.done?'RELAY ONLINE':'SIGNAL RELAY') : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : label(b.type),
+          b.type === 'bomb' || b.blockedUntil>s.now ? '#ff6153' : b.type==='relay'&&!b.done?'#f6cb70':'#77ffab',
         )
       }
       if (nearest && control) prompt = control
@@ -1829,7 +1830,7 @@ export class View {
         if (orig.distanceTo(pt) < 22 && !this.occluded(orig, pt))
           tag(pt, s.trap ? 'GAS ACTIVE' : 'GAS ZONE', '#f89b52')
       }
-      if (me.holding) prompt = 'R  Rotate    ·    LMB  Throw    ·    RMB  Drop'
+      if (me.holding) prompt = s.deduction&&combatLock(s)?'R Rotate · RMB Drop · Throw restricted':'R  Rotate    ·    LMB  Throw    ·    RMB  Drop'
       for (let loc of me.pulses)
         tag(
           V()

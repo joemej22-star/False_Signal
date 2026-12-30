@@ -1,3 +1,4 @@
+import { deductionEnabled, deductionShops } from './deduction.js'
 import { balancedShops, balancedRoles, costFor } from './balance.js'
 import {
   expandedRoles,
@@ -53,6 +54,7 @@ export const defaults = {
   detective: 5,
   special: false,
   sandbox: false,
+  deduction: true,
   objectives: true,
   mutators: false,
   karma: true,
@@ -168,6 +170,7 @@ Object.assign(
   Object.fromEntries(Object.entries(expandedGear).map(([id, g]) => [id, [g.name, g.description]])),
 )
 export const shopFor = (r, settings) =>
+  deductionEnabled(settings) ? (traitor(r) ? deductionShops.red : detective(r) ? deductionShops.blue : []).filter(id => equipmentAllowed(settings,id)) :
   settings?.sandbox === false ? (traitor(r) ? balancedShops.red : detective(r) ? balancedShops.blue : []).filter(id => equipmentAllowed(settings,id)) :
   [
     ...new Set([

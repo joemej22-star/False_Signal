@@ -6,7 +6,7 @@ export const balancedShops = {
   red: ['silenced_pistol', 'tactical_knife', 'c4_bomb', 'disguiser', 'prop_disguise', 'decoy_grenade'],
   blue: ['health_station', 'armor', 'defuser', 'binoculars'],
 }
-export const costFor = (id, settings) => settings?.sandbox ? 1 : (['c4_bomb', 'armor', 'prop_disguise'].includes(id) ? 2 : 1)
+export const costFor = (id, settings) => settings?.sandbox ? 1 : ((['c4_bomb', 'armor', 'prop_disguise'].includes(id) || (settings?.deduction && id==='silenced_pistol')) ? 2 : 1)
 export const reserveFor = (weapon, guns) => guns[weapon]?.[3] || 0
 export const BALANCE = Object.freeze({
   relayTime: 3800, relayRange: 2.65, relaySurvive: 45000,

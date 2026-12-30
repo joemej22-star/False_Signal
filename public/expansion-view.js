@@ -186,8 +186,8 @@ function handheld(id) {
 function world(id) {
   const g = new T.Group(),
     c = colors[id] || 0xd9a56e
-  if(id==='relay'||id==='relay_done'){
-    const lit=id==='relay_done'?0x6bbd87:0xe7b657
+  if(id==='relay'||id==='relay_done'||id==='relay_blocked'){
+    const lit=id==='relay_done'?0x6bbd87:id==='relay_blocked'?0xff6650:0xe7b657
     box(g,dark,0,.08,0,.66,.15,.55)
     box(g,base,0,.44,0,.46,.68,.40)
     box(g,metal,0,.81,0,.56,.14,.46)
