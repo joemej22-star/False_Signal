@@ -18,7 +18,7 @@ function match(t) {
   const events = []
   const r = new Room('TRACK', (player, message) => events.push({ player, message }))
   t.after(() => r.close())
-  r.configure({ bots: false })
+  r.configure({ deduction:false, bots: false })
   const list = Array.from({ length: 5 }, (_, id) => r.add({ name: 'Tester ' + id }))
   r.start()
   r.reveal()

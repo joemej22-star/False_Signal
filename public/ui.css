@@ -1790,3 +1790,18 @@ button.avatar:enabled:hover {
 .skin-card > span:last-child {font-size: 11px; line-height:1.25; padding:7px; min-height:3em}
 .classic-skin-card {display:grid; place-items:center; color:#d5a084; font-size:30px; font-weight:700}
 #skinSearch {width:100%; min-width:0}
+/* Case file: readable evidence, compact controls, no constantly changing modal layout. */
+.case-columns{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:16px 0}
+.case-columns h4,.case-review h4{margin:0 0 8px;color:#d7e6e6;font-size:15px}
+.case-log{max-height:min(42vh,440px);overflow:auto;border:1px solid #35515c;border-radius:7px;background:#111f28}
+.case-log article{padding:10px 12px;border-bottom:1px solid #29434d}
+.case-log article:last-child{border:0}
+.case-log article p{margin:5px 0;font-size:14px;line-height:1.45}
+.case-log small{display:block;color:#a6b7bf;font-size:12px}
+.case-log>p{padding:12px}
+.case-meta{font:11px var(--mono);color:#91c8bc;letter-spacing:.4px}
+#caseStatus{background:#1c3339;padding:10px 12px;color:#ccefe2;border-radius:6px;margin-top:12px;font-size:13px}
+.case-review,.case-ballot{border-top:1px solid #35515c;padding-top:12px;margin:12px 0}
+.case-ballot{padding:12px;background:#33362b;border:1px solid #8c8053;border-radius:7px}
+.case-ballot button{margin:4px 6px 0 0}
+@media(max-width:700px){.case-columns{grid-template-columns:1fr}.case-log{max-height:25vh}}

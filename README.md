@@ -1,6 +1,95 @@
-# False Signal 0.19.0
+# False Signal 0.20.0
 
 An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All 20 selectable maps, the GLBs, the material maps and the interface art ship with the game.
+
+## Deduction update (v0.20.0) — recommended default
+
+This ruleset prioritizes communication, cooperation, suspicion, evidence, and
+bluffing rather than sustained shooting. It is original game design inspired
+by the general principles of resource scarcity and structured deduction in the
+supplied design brief. All 20 maps, 24 ordinary firearms, skins and previous
+modes remain. The host can turn Deduction off to restore the v0.19 Balanced
+profile, or enable Experimental Sandbox to use the larger role/equipment pool.
+
+### Match rules
+
+- **Only three roles**: Innocent, Detective, Traitor. Mandatory karma and
+  objective rules (relay objectives require at least four participants).
+  Normal starting inventory is magnet and crowbar, not a gun.
+- **Briefing**: after the role reveal, 30 seconds of no player damage,
+  weapon fire, combat gadgets or relay completion. Explore, find equipment,
+  and establish accounts. During ceasefires out-of-bounds players return to
+  safe spawns. Prep remains separate. Voice routing remains unchanged.
+- **Scarcity**: roughly 65% as many ordinary firearm pickups as players
+  (subject to integer minimum two and rotating arsenal limits). Every player
+  can carry only one firearm, including purchased silenced sidearms. Pickup
+  magazines begin approximately 65% full and reserves approximately 35%;
+  weapon swaps and deaths preserve their real ammunition. No infinite
+  replenishment. Utility grenades are smoke, flashbang and decoy only.
+- **Reduced lethality**: player-attributed damage is multiplied by 0.76 and
+  capped at 70 per hit before armor/karma adjustments. Existing recoil, spread,
+  cadence, movement and server raycasts remain. Standard guns still matter,
+  but a healthy player cannot be killed by one raw hit. Every player who kills
+  another gets a private 4.5-second weapon recovery; this also limits
+  multikill snowballs, regardless of faction.
+- **Equipment restrictions**: red shop: silenced pistol (2 credits),
+  disguiser, prop disguise, decoy. Blue shop: binoculars, armor,
+  limited health station; Detective has a scanner. C4, knives, lethal utility,
+  lethal map traps, explosive barrels (converted to ordinary props), vehicles,
+  instant testers and larger special roles are unavailable in Deduction.
+  They remain in the appropriate older rulesets.
+- **Relay tasks**: aim at a terminal and press E. A solo repair takes 11.5 s;
+  a second player starting at the same terminal makes a 4-second paired
+  repair. Moving, damage, combat, interruption, or a review cancels the
+  channel. Losing a partner resets to the slower solo repair, avoiding
+  a permanent bottleneck when few players remain. Synchronize two of three
+  relays (three of four for 8+ participants), then survive the final 45 s or
+  remaining round time. Eliminating the other side is still a win condition.
+- **Interference**: a living Traitor can aim at a nearby relay and hold
+  position after pressing K (2.6 s channel). Completed or incomplete relays
+  may be disrupted for 12 s; a completed relay loses its synchronization.
+  Maximum one successful interference per Traitor and two per team, with a
+  35 s team cooldown. Cannot undo a final sealed transmission or sabotage
+  near the round deadline. The case log records interruption, not its author.
+- **Case file** (L): a bounded shared log of confirmed bodies, legitimate
+  gunfire reports, repairs, sabotage and review outcomes. Individual
+  observations require actual proximity, viewing direction, unobstructed
+  line of sight, and no obscuring smoke. Masked shooters aren't magically
+  identified. A living witness can publish their own observation once, with
+  a cooldown. Witnesses are not necessarily perpetrators. DNA indicates a
+  coarse search area, not an exact identity or precise wallhack.
+- **Security review**: living participants may nominate another living
+  participant after an incident is recorded, with at least four living,
+  30 s remaining, and no sealed transmission. An 18-second ceasefire
+  preserves the match timer by extending the deadline once. Vote J to
+  restrict weapons / N to reject. The initial quorum is fixed at
+  two-thirds of living participants, rounded up; abstentions do not lower
+  it. Ballots are private and immutable. A successful vote restricts weapons
+  for 22 s, never kills or verifies a role. Taking 12 incoming damage releases
+  that review restriction (not other recovery/probation locks), so a majority
+  cannot simply execute a restrained player. Two reviews per round, at most
+  one call per player, one nomination per target, 65 s cooldown.
+- **Anti-RDM**: stronger delayed friendly-damage and kill karma penalties,
+  with a self-defense exception. One unjustified friendly kill or 65+
+  unjustified friendly damage triggers 25 s weapon probation after the next
+  briefing. Karma is not updated publicly mid-round. Browser-generated
+  random room-memory key preserves sanctions across rejoining the same
+  room even if the nickname changes. This is best-effort, not an account
+  system or persistent ban: clearing local storage or a server restart can
+  reset it. No key is included in game snapshots.
+- **AI**: bots prefer available weapons and objectives, can cooperate at
+  relays, avoid rushing in front of witnesses, and vote based on known
+  conduct rather than hidden roles. Bots still use the existing navigation
+  and are not substitutes for actual social playtests.
+
+Controls: **L** case file, **J/N** vote, **K** Traitor interference, **E** use
+relay or inspect body, **C** equipment shop, T/V voice as before.
+
+The original WebSocket server and audio/voice implementation files are
+unchanged. Shared snapshots append Deduction data after existing frame fields.
+All prior Render configuration and npm scripts are included. Use the root
+of the extracted folder as Render's service root. No additional paid services
+or asset generators are required.
 
 ## Balanced rules and tactical costume update (v0.19.0)
 

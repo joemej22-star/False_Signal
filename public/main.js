@@ -1,3 +1,4 @@
+import { deductionEnabled, deductionShops, deductionGrenades, councilReasons, combatLock } from './deduction.js'
 import { balancedRoles, balancedShops, balancedUtility, costFor } from './balance.js'
 import {
   expandedRoles,
@@ -86,6 +87,8 @@ const controlRows = [
   ['Equipment shop', 'C'],
   ['Role ability / share purchased gear', 'H · B'],
   ['Vote yes / no', 'J · N'],
+  ['Case file / security review', 'L'],
+  ['Traitor relay interference', 'K'],
   ['Radio wheel / text chat', 'Z · Enter'],
   ['Talk / traitor radio', 'T · V'],
   ['Scoreboard / kill taunt', 'Tab · G'],
@@ -120,7 +123,7 @@ const roleCards = () =>
     .map(([team, name]) => {
       const rows = Object.entries(roles).filter(
         ([r]) =>
-          (state?.settings?.sandbox || balancedRoles.includes(r)) && (expandedRoles[r]?.team === team ||
+          (state?.settings?.sandbox || ((state?.settings?.deduction??true)?['Innocent','Detective','Traitor'].includes(r):balancedRoles.includes(r))) && (expandedRoles[r]?.team === team ||
           (!expandedRoles[r] &&
             (team === 'detective' ? r === 'Detective' : r !== 'Detective' && faction(r) === team))),
       )
@@ -158,7 +161,7 @@ const roleCards = () =>
 const deviceCatalog = () =>
   '<div class="shop">' +
   Object.entries({...Object.fromEntries([...new Set([...Object.values(balancedShops).flat(),'scanner'])].filter(id=>gear[id]).map(id=>[id,{name:gear[id][0],description:gear[id][1],kind:'Equipment',shop:balancedShops.red.includes(id)?'Traitor':'Detective'}])),...expandedGear})
-    .filter(([id]) => state?.settings?.sandbox || id==='scanner' || balancedUtility.includes(id) || Object.values(balancedShops).some(list=>list.includes(id)))
+    .filter(([id]) => state?.settings?.sandbox || id==='scanner' || ((state?.settings?.deduction??true)?deductionGrenades.includes(id)||Object.values(deductionShops).some(list=>list.includes(id)):balancedUtility.includes(id)||Object.values(balancedShops).some(list=>list.includes(id))))
     .map(
       ([id, g]) =>
         '<div class="device-card">' +
@@ -207,6 +210,10 @@ try {
   Object.assign(profile, JSON.parse(localStorage.getItem('signal.profile') || '{}'))
 } catch {}
 const save = () => localStorage.setItem('signal.profile', JSON.stringify(profile))
+if(!/^[a-f0-9]{32}$/.test(profile.playerKey||'')){
+  profile.playerKey=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')
+  try{save()}catch{}
+}
 $('#name').value = profile.name
 for (let el of $$('[data-i]')) el.outerHTML = icon(el.dataset.i)
 for (let i = 0; i < 29; i++) {
@@ -429,6 +436,7 @@ function connectRoom(type) {
       hat: profile.hat,
       color: profile.color,
       emote: profile.emote,
+      playerKey: profile.playerKey,
       frames: 1,
     })
   )
@@ -507,7 +515,7 @@ function manual(tab) {
         : tab === 'controls'
           ? controls()
           : tab === 'arsenal'
-            ? '<p>All 24 standard firearms rotate through the balanced map pickup pool. You carry one regular sidearm and one regular primary weapon; picking up another in the same class swaps it. Role equipment is separate.</p><div class="arsenal-list">' +
+            ? '<p>All 24 standard firearms rotate across the maps. Deduction uses one firearm per player, with scarce weapons and ammunition; pickups replace the carried firearm. Balanced and Sandbox allow a primary and separate sidearm.</p><div class="arsenal-list">' +
               Object.entries(firearms)
                 .map(
                   ([id, w]) =>
@@ -541,7 +549,7 @@ function manual(tab) {
                   )
                   .join('') +
                 '<p>Traitors can open secured panels and operate traps. The original three maps feature concealed passages and vents. Imported maps include a secured operations room with CCTV and a localized gas trap.</p>'
-              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Repair the signal relays with E and survive the final transmission window, or eliminate the other team. If the relays are not synchronized by the deadline, Traitors win. Check bodies with E, compare witnesses, and question suspicious callouts over voice. The tester reports the person using it. A sabotaged tester can lie.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Balanced matches use Innocent, Detective and Traitor; optional support roles appear at eight or more players. Friendly damage and kills reduce karma after the round, preventing public karma from revealing hidden roles. Expanded roles and experimental items require Sandbox.</p></div>'
+              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Repair the signal relays with E and survive the final transmission window, or eliminate the other team. If the relays are not synchronized by the deadline, Traitors win. Check bodies with E, compare witnesses, and question suspicious callouts over voice. Deduction seals role testers and lethal map traps; older modes retain them. Press L for the case file, publish witnessed gunfire, and request a bounded security review. Press J or N to vote. A successful review restricts weapons temporarily, not a role or life.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Deduction uses three core roles, a 30-second briefing ceasefire, paired relay repairs, scarce ammunition and temporary weapon restrictions. Traitors can use K near relays to disrupt progress. Balanced mode can include optional support roles. Friendly damage and kills reduce karma after the round, preventing public karma from revealing hidden roles. Expanded roles and experimental items require Sandbox.</p></div>'
   $('#sub').innerHTML =
     '<div class="panel col"><div class="spread"><h2>Field manual</h2>' +
     action('play', icon('close'), 'square') +
@@ -794,10 +802,12 @@ function lobby() {
     (m.sandbox ? toggle('special','Special roles pack')+toggle('expanded','Expanded roles & factions')+
       toggle('expandedGear','Expanded gadgets & grenades')+
       (host?action('expansion','Configure sandbox utilities','secondary'):tag('Host controls sandbox rules'))
-      : toggle('objectives','Relay objective · prevent camping')+toggle('special','Optional support role (8+ players)')+
-      '<small class="tag">Balanced · limited ammo and equipment</small>') +
+      : toggle('deduction','Deduction rules · recommended')+
+      (m.deduction ? '<small class="tag">Protected briefing · scarce weapons · co-op relays · evidence review</small>'
+       :toggle('objectives','Relay objective · prevent camping')+toggle('special','Optional support role (8+ players)')+
+      '<small class="tag">Balanced · limited ammo and equipment</small>')) +
     toggle('mutators', 'Random round mutators') +
-    toggle('karma', m.sandbox?'Karma damage scaling':'Anti-RDM karma') +
+    (deductionEnabled(m)?'<small class="tag">Anti-RDM karma is required in Deduction.</small>':toggle('karma', m.sandbox?'Karma damage scaling':'Anti-RDM karma')) +
     toggle('global', 'Global voice') +
     toggle('bots', 'Add smart AI bots') +
     (m.bots ? range('fillTo', 'Fill room to', 4, m.max, '') : '') +
@@ -1088,11 +1098,15 @@ function hud(s) {
     r = p.role
   write(
     'timer',
-    (s.phase === 'prep' ? 'PREP   ' : '') + fmt(Math.max(0, Math.ceil((s.end - s.now) / 1000))),
+    (s.phase === 'prep' ? 'PREP   ' : '') + fmt(Math.max(0, Math.ceil(((s.deduction?.council?.end || s.end) - s.now) / 1000))),
   )
   write(
     'objective',
-    s.tested
+    s.deduction?.council ? 'SECURITY REVIEW · CEASEFIRE · J / N TO VOTE'
+      : s.deduction?.briefingUntil>s.now ? 'BRIEFING · NO COMBAT · '+Math.ceil((s.deduction.briefingUntil-s.now)/1000)+'s'
+      : p.social?.sabotageUntil>s.now ? 'INTERFERING WITH RELAY · '+Math.ceil((p.social.sabotageUntil-s.now)/1000)+'s'
+      : p.social?.lockUntil>s.now ? 'WEAPONS RESTRICTED · '+Math.ceil((p.social.lockUntil-s.now)/1000)+'s'
+      : s.tested
       ? 'TEST · ' + s.tested.name + '  /  ' + (s.tested.red ? 'RED' : 'GREEN')
       : s.trap
         ? 'TRAP ACTIVE'
@@ -1156,9 +1170,16 @@ function hud(s) {
           '/' +
           vote.no +
           '</small>'
-        : ''),
+        : '') +
+      (s.deduction&&p.alive
+        ? '<small><b>L · CASE FILE</b> · '+s.deduction.records.length+' records'+
+        (p.social?.canSabotage?' · K near relay to interfere':'')+'</small>'+
+        (s.deduction.council?'<small class="effect-status">Review: '+safe(s.roster.find(q=>q.id===s.deduction.council.target)?.name||'Departed player')+
+         ' · '+safe(s.deduction.council.reason)+' · '+s.deduction.council.cast+'/'+s.deduction.council.eligible+' ballots · '+(p.social?.voted?'Ballot recorded':'J restrict / N reject')+'</small>':'')
+        :''),
     true,
   )
+  if(dialog==='case')refreshCase(s)
 
   write('unit', p.alive ? 'HP' : 'Ectoplasm')
   write('ammo', p.alive && capacity ? (shotBudget ?? p.ammo) + ' / ' + (s.settings.sandbox?capacity:(p.reserve??0)) : '')
@@ -1215,7 +1236,7 @@ function hud(s) {
     p.alive
       ? (p.taunt > s.now ? 'G  Taunt   ·   ' : '') +
           (isTactical(id) ? label(id) + ' · LMB  Throw   U  Next grenade   ·   ' : 'U  Grenades   ·   ') +
-          'E  Use    F  Light    Z  Radio    T  Talk    Tab  Roster    Esc  Menu'
+          'E  Use    F  Light    Z  Radio    T  Talk    Tab  Roster'+(s.deduction?'    L  Case file':'')+'    Esc  Menu'
       : '1  Fly    2  Follow    3  Traitor view    Click  Cycle    E  Possess    Space  Hop',
   )
   if (p.hp <= 30 && p.alive && s.now - lastHp > 943) {
@@ -1243,6 +1264,7 @@ function pause() {
       action('controls', 'Controls') +
       action('settings', 'Settings & voice') +
       action('board', 'Scoreboard') +
+      (state.deduction?action('case','Case file · L'):'')+
       (state.host === state.me.id ? action('toLobby', 'End match for everyone') : '') +
       action('leave', 'Leave room') +
       '<p class="sm">The round continues while this menu is open.</p>',
@@ -1256,6 +1278,37 @@ function board() {
     '<div id="scores">' + state.roster.map((q) => roster(q, true)).join('') + '</div>',
     true,
   )
+}
+function caseFile() {
+  if(!state?.deduction)return note('Case file is available in Deduction mode.')
+  for(const k of ['caseEvents','casePrivate','caseStatus','caseVote'])writes.delete(k)
+  const p=state.me
+  modal('case','Case file · evidence and testimony',
+    '<div id="caseStatus"></div><div class="case-columns"><div><h4>Shared incident log</h4><div id="caseEvents" class="case-log"></div></div>'+
+    '<div><h4>Personal observations</h4><div id="casePrivate" class="case-log"></div></div></div>'+
+    (p.alive?'<div id="caseVote"></div><div class="case-review"><h4>Request security review</h4><p class="sm">An observation is not proof of guilt. Two-thirds of living participants must support a temporary restriction. Nobody is executed or role-tested. Taking 12 damage releases the review restriction so suspects cannot be freely executed.</p>'+
+    row('Person to review','<select id="reviewTarget">'+state.roster.filter(q=>q.id!==p.id&&q.pos&&q.state==='Alive').map(q=>'<option value="'+safe(q.id)+'">'+safe(q.name)+'</option>').join('')+'</select>')+
+    row('Reason','<select id="reviewReason">'+councilReasons.map((r,i)=>'<option value="'+i+'">'+safe(r)+'</option>').join('')+'</select>')+
+    action('callReview','Request review','primary')+'</div>':'<p class="sm">Spectators may read shared evidence but cannot publish or vote.</p>'),true)
+  refreshCase(state)
+}
+function refreshCase(s) {
+  if(!s.deduction||!$('#caseEvents'))return
+  const d=s.deduction,p=s.me,c=d.council
+  const time=t=>fmt(Math.max(0,t))
+  write('caseEvents',d.records.slice().reverse().map(e=>'<article><div class="case-meta">'+safe(e.type.toUpperCase())+' · '+time(e.at)+'</div><p>'+safe(e.text)+'</p>'+
+    (e.witnesses?.length?'<small>Near the body: '+safe(e.witnesses.join(', '))+' (not proof of involvement)</small>':'')+
+    (Number.isFinite(e.observedAt)?'<small>Observed at '+time(e.observedAt)+'</small>':'')+'</article>').join('')||'<p class="sm">No incidents reported yet.</p>',true)
+  write('casePrivate',(p.social?.observations||[]).slice().reverse().map(o=>'<article><div class="case-meta">'+time(o.at)+'</div><p>'+safe(o.text)+'</p>'+
+    (o.published?tag('Published'):p.alive?action('publishObs:'+o.id,'Publish observation','chip'):'')+'</article>').join('')||'<p class="sm">Witness gunfire directly to record an observation. Reports identify conduct, not allegiance.</p>',true)
+  write('caseStatus',c?'Ceasefire · '+Math.ceil((c.end-s.now)/1000)+'s · '+c.cast+'/'+c.eligible+' ballots. Discuss in proximity voice or room text chat.':
+    d.briefingUntil>s.now?'Protected briefing · '+Math.ceil((d.briefingUntil-s.now)/1000)+'s · talk and gather resources.':
+    'Reviews remaining: '+d.reviewsLeft+' · '+(d.reviewReady>s.now?'Cooldown '+Math.ceil((d.reviewReady-s.now)/1000)+'s':'Evidence required to nominate.'),false)
+  if($('#caseVote'))write('caseVote',c&&p.alive?'<div class="case-ballot"><b>Review '+safe(s.roster.find(q=>q.id===c.target)?.name||'Departed player')+'</b><p>'+safe(c.reason)+' · '+c.threshold+' votes required.</p>'+
+    (p.social?.voted?tag('Your ballot is recorded'):action('reviewVote:yes','Restrict weapons · J','primary')+action('reviewVote:no','Reject · N','secondary'))+'</div>':'',true)
+  const btn=$('[data-action=callReview]')
+  if(btn)btn.disabled=!p.alive||!!c||d.briefingUntil>s.now||d.reviewReady>s.now||d.reviewsLeft<=0||p.social?.called||s.objective?.sent||s.end-s.now<30000||
+    s.roster.filter(q=>q.state==='Alive').length<4||!d.records.some(e=>['body','witness','sabotage'].includes(e.type))
 }
 function shop() {
   const p = state.me,
@@ -1647,6 +1700,13 @@ async function handle(a) {
     )
   if (key === 'confirmEnd') send({ type: 'lobby' })
   if (key === 'board') board()
+  if(key==='case')caseFile()
+  if(key==='publishObs')send({type:'publish',id:Number(v)})
+  if(key==='callReview'){
+    const target=$('#reviewTarget')?.value,reason=Number($('#reviewReason')?.value)
+    if(target&&Number.isInteger(reason))send({type:'review',target,reason})
+  }
+  if(key==='reviewVote')send({type:'reviewVote',yes:v==='yes'})
   if (key === 'mute') {
     audio.volumes.set(v, audio.volumes.get(v) === 0 ? 1 : 0)
     board()
@@ -1787,6 +1847,7 @@ function shoot(alt = false, automatic = false) {
     id = current(),
     gun = guns[id]
   if (id === 'holstered') return
+  if (gun && combatLock(state)) { if(!automatic&&now-nextShot>300){note('Weapons restricted. Use the case file or complete tasks.');nextShot=now+300}return }
   if (gun && !alt && pendingSlot < 0) {
     if (state.phase !== 'live' || p.reload > state.now) return
     const wait = nextShot - now
@@ -1948,6 +2009,9 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (!inGame || state.phase === 'post') return
+  if((k==='KeyJ'||k==='KeyN')&&state.deduction?.council&&state.me.alive){send({type:'reviewVote',yes:k==='KeyJ'});return}
+  if(k==='KeyL'&&state.deduction){e.preventDefault();if(dialog==='case')close();else if(!dialog)caseFile();return}
+  if(k==='KeyK'&&!dialog&&state.deduction&&state.me.social?.canSabotage){transmit();send({type:'interfere'});return}
   if (k === 'Tab') {
     e.preventDefault()
     if (dialog === 'board') close()

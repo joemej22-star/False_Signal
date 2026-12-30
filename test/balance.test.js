@@ -7,10 +7,10 @@ import {BALANCE,balancedRoles,balancedShops,impactDamage} from '../public/balanc
 import {firearms} from '../public/arsenal.js'
 import {encodeFrame,decodeFrame} from '../public/frames.js'
 import {tacticalIds} from '../public/grenades.js'
-const fixture=(t,n=6)=>{const r=new Room('BAL19',()=>{});t.after(()=>r.close());r.configure({bots:false,max:16});const ps=Array.from({length:n},(_,i)=>r.add({name:'Player '+i}));return {r,ps}}
+const fixture=(t,n=6)=>{const r=new Room('BAL19',()=>{});t.after(()=>r.close());r.configure({deduction:false,bots:false,max:16});const ps=Array.from({length:n},(_,i)=>r.add({name:'Player '+i}));return {r,ps}}
 test('Balanced roles always keep two playable teams; optional support is at most one',()=>{
   for(let count=2;count<=16;count++)for(const special of [false,true])for(const ratio of [20,25,30])for(let i=0;i<8;i++){
-    const roles=[...assign(Array.from({length:count},(_,i)=>i),{...defaults,ratio,special}).values()]
+    const roles=[...assign(Array.from({length:count},(_,i)=>i),{...defaults,deduction:false,ratio,special}).values()]
     assert.equal(roles.length,count);assert.ok(roles.some(good)&&roles.some(traitor))
     assert.ok(roles.every(x=>balancedRoles.includes(x)))
     assert.ok(roles.filter(traitor).length<=Math.max(1,Math.floor(count*.34)))

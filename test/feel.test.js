@@ -46,7 +46,7 @@ test('Snapshot clock adapts to network jitter without running backwards or proje
 test('Automatic cadence does not round each 95ms request up to 100ms forever or accumulate an idle burst', (t) => {
   const r = new Room('FEEL0', () => {})
   t.after(() => r.close())
-  r.configure({ bots: false })
+  r.configure({ deduction:false, bots: false })
   const p = r.add({ name: 'Tester' })
   r.add({ name: 'Peer' })
   r.start()
