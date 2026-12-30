@@ -7,11 +7,11 @@ export function sprayFor(id, index) {
   let seed = 0
   for (const c of id) seed = (seed * 31 + c.charCodeAt(0)) >>> 0
   const n = Math.min(28, index), category = firearms[id].category
-  const climb = category === 'SMG' ? 0.00165 : category.toLowerCase() === 'machine gun' ? 0.0028 : 0.00235
+  const climb = category === 'SMG' ? 0.0021 : category.toLowerCase() === 'machine gun' ? 0.0035 : 0.00315
   const phase = (seed % 13) / 13 * Math.PI
   return {
-    pitch: Math.min(0.077, climb * n + 0.004 * (1 - Math.exp(-n / 5))),
-    yaw: (Math.sin(n * 0.26 + phase) - Math.sin(phase)) * Math.min(0.028, n * 0.0019),
+    pitch: Math.min(0.095, climb * n + 0.004 * (1 - Math.exp(-n / 5))),
+    yaw: (Math.sin(n * 0.26 + phase) - Math.sin(phase)) * Math.min(0.034, n * 0.0023),
   }
 }
 export function sprayIndex(id, previous, at, now, count) {

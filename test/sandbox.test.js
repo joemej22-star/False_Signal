@@ -14,7 +14,7 @@ import { randomEvents } from '../public/expansion.js'
 function fixture(t) {
   const r = new Room('SAND1', () => {})
   t.after(() => r.close())
-  r.configure({ bots:false, expandedGear:true, karma:false })
+  r.configure({ sandbox:true, special:true, bots:false, expandedGear:true, karma:false })
   const p = r.add({name:'Alpha', skin:'banana'}), q = r.add({name:'Beta',skin:'not-in-catalog'})
   r.start();r.reveal();p.role='Traitor';q.role='Innocent'
   return {r,p,q}

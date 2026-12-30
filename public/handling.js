@@ -18,12 +18,8 @@ export const zoomable = (id) => id === 'binoculars' || !!guns[id]?.[3]
 export const scope = (id) => !!firearms[id]?.scoped || id === 'binoculars'
 export const kicks = {
   ...Object.fromEntries(Object.entries(firearms).map(([id, w]) => [id, w.kick])),
-  pistol: 0.66,
   silenced_pistol: 0.48,
   golden_deagle: 1.06,
-  smg: 0.39,
-  shotgun: 1.22,
-  sniper: 1.3,
   newton_launcher: 0.96,
   crowbar: 0.32,
   tactical_knife: 0.26,
@@ -51,7 +47,7 @@ export function steering(v, input, yaw, crouch, sprint, grounded, dt) {
 export function spreadFor(weapon, speed, crouched, aiming, air = false) {
   const gun = guns[weapon]
   if (!gun || !gun[3]) return 0
-  const spread = gun[5] + (crouched ? 0 : 0.009 * clamp(speed / 4.25, 0, 1.35)) + (air ? 0.011 : 0)
+  const spread = gun[5] + (crouched ? 0 : 0.014 * clamp(speed / 4.25, 0, 1.35)) + (air ? 0.024 : 0)
   return (
     spread *
     (aiming ? (firearms[weapon]?.category === 'Shotgun' ? 0.9 : 0.68) : 1) *

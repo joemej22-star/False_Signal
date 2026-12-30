@@ -48,6 +48,9 @@ const fields = {
     'holstered',
     'ride',
     'spray',
+    'reserve',
+    'repair',
+    'purchased',
   ],
 }
 function equal(a, b) {
@@ -98,7 +101,7 @@ export function encodeFrame(prev, s) {
   )
     return s
   const delta = { type: 'delta', base: prev.seq, seq: s.seq, now: s.now }
-  for (const k of ['panels', 'loot', 'devices', 'trap', 'tested', 'end', 'host', 'event', 'mod'])
+  for (const k of ['panels', 'loot', 'devices', 'trap', 'tested', 'end', 'host', 'event', 'mod', 'objective'])
     if (!equal(prev[k], s[k])) delta[k] = s[k]
   // A topology change replaces the prop list. Otherwise sleepers cost no bytes.
   if (s.props.length !== prev.props.length || s.props.some((r, i) => prev.props[i][0] !== r[0]))

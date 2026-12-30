@@ -1167,7 +1167,7 @@ export class View {
                 ? 'health_station'
                 : ['projectile', 'vehicle'].includes(d.type)
                   ? d.item || 'incendiary'
-                  : d.type,
+                  : d.type === 'relay' ? (d.done?'relay_done':'relay') : d.type,
         })),
       ]
       const present = new Set(items.map((i) => i.key))
@@ -1189,7 +1189,7 @@ export class View {
             ['smoke', 'molotov'].includes(i.type)
               ? expandedModel(i.type, true)
               : i.type && !['bomb', 'station', 'projectile'].includes(i.type)
-                ? batchObject(expandedModel(i.type === 'vehicle' ? i.item : i.type, true), 'expanded/device/' + (i.type === 'vehicle' ? i.item : i.type))
+                ? batchObject(expandedModel(i.type === 'vehicle' || i.type === 'relay' ? i.item : i.type, true), 'expanded/device/' + (i.type === 'vehicle' || i.type === 'relay' ? i.item : i.type))
                 : tool(i.item)
           g.userData.itemId = i.item
           g.userData.deviceType = i.type
@@ -1202,7 +1202,7 @@ export class View {
         }
         const mesh = this.items.get(i.key)
         if (i.type && mesh) {
-          if (i.type === 'vehicle') { mesh.userData.vehicleTarget = [i.x,i.y,i.z,i.dir] } else mesh.position.set(i.x, i.y + (['projectile', 'smoke', 'molotov', 'decoy_grenade', 'vehicle'].includes(i.type) ? 0 : 0.34), i.z)
+          if (i.type === 'vehicle') { mesh.userData.vehicleTarget = [i.x,i.y,i.z,i.dir] } else mesh.position.set(i.x, i.y + (['projectile', 'smoke', 'molotov', 'decoy_grenade', 'vehicle','relay'].includes(i.type) ? 0 : 0.34), i.z)
           if (i.type !== 'vehicle' && Number.isFinite(i.dir)) mesh.rotation.y = i.dir
         }
       }
@@ -1252,12 +1252,17 @@ export class View {
     target.x = start[0] + dir.x * best
     target.z = start[2] + dir.z * best
   }
-  kickGun(id, quiet) {
+  kickGun(id, quiet, local = false) {
     const now = performance.now()
     this.sprayNext = sprayIndex(id, this.sprayWeapon, this.sprayAt, now, this.sprayNext)
     this.sprayWeapon = id
     this.sprayAt = now
     const amount = kicks[id] || 0.55
+    // Real small aim displacement on local shots, plus deterministic server spray.
+    if(local&&guns[id]?.[3]&&this.me?.alive) {
+      this.pitch=clamp(this.pitch+amount*.0085,-1.53,1.53)
+      this.yaw+=Math.sin(this.sprayNext*.77+(id.charCodeAt(0)||0))*.0028*amount
+    }
     this.kick = Math.min(1.7, this.kick * 0.68 + amount)
     this.bounce = Math.min(1.25, this.bounce * 0.48 + amount)
     this.fired = performance.now()
@@ -1420,6 +1425,15 @@ export class View {
           ctx.stroke()
         }
       }
+    }
+    for(const relay of this.s?.devices||[]) {
+      if(relay.type!=='relay')continue
+      const dx=relay.x-px,dz=relay.z-pz
+      const vx=(dx*rx+dz*rz)*scale,vy=-(dx*fx+dz*fz)*scale
+      const len=Math.hypot(vx,vy),limit=r-12,factor=len>limit?limit/len:1
+      ctx.fillStyle=relay.done?'#72d398':'#f2be63'
+      ctx.save();ctx.translate(r+vx*factor,r+vy*factor);ctx.rotate(Math.PI/4)
+      ctx.fillRect(-3.2,-3.2,6.4,6.4);ctx.restore()
     }
     // Cardinal compass markers (N, E, S, W) on radar rim
     ctx.font = 'bold 9px sans-serif'
@@ -1781,7 +1795,7 @@ export class View {
       }
       for (const b of s.devices) {
         if (['projectile', 'smoke', 'incendiary', 'molotov', 'decoy_grenade'].includes(b.type)) continue
-        const pt = V(b.x, b.y + 0.25, b.z),
+        const pt = V(b.x, b.y + (b.type==='relay' ? .65 : .25), b.z),
           d = orig.distanceTo(pt)
         if (d > 12 || this.occluded(orig, pt, 0.08)) continue
         if (
@@ -1796,7 +1810,7 @@ export class View {
           d < 2.9 &&
           (d < 1.45 || pt.clone().sub(orig).normalize().dot(dir) > 0.48)
         )
-          control = b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : 'E  /  Inspect device'
+          control = b.type==='relay' ? (b.done?'Relay synchronized':me.repair>s.now?'Repair in progress':'E  /  Repair signal relay') : b.type === 'vehicle' ? (b.driver ? 'Vehicle occupied' : 'E  /  Drive ' + b.item) : 'E  /  Inspect device'
         pt.y += 0.39
         tag(
           pt,
@@ -1804,8 +1818,8 @@ export class View {
             ? 'C4 · ' + Math.ceil((b.end - s.now) / 1000) + 's'
             : b.type === 'station'
               ? 'HEALTH'
-              : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : label(b.type),
-          b.type === 'bomb' ? '#ff6153' : '#77ffab',
+              : b.type==='relay' ? (b.done?'RELAY ONLINE':'SIGNAL RELAY') : b.type === 'vehicle' ? (b.driver ? 'IN USE' : b.item.toUpperCase()) : label(b.type),
+          b.type === 'bomb' ? '#ff6153' : b.type==='relay'&&!b.done?'#f6cb70':'#77ffab',
         )
       }
       if (nearest && control) prompt = control

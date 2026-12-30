@@ -386,6 +386,8 @@ export class Expansion {
       case 'Informant':
       case 'Clairvoyant':
         if (!q) return requirePlayer()
+        if(r.balanced && name==='Informant' && (data.scans||0)>=2)return this.say(p,'Both intel scans expended.')
+        if(r.balanced && name==='Informant')data.scans=(data.scans||0)+1
         r.tell(p, q.name + ' · ' + (name === 'Informant' ? q.role : faction(q.role)))
         r.pulse(p, [q])
         success = true
@@ -1208,8 +1210,8 @@ export class Expansion {
         const dot = to.x * facing.x + to.y * facing.y + to.z * facing.z
         // All exposed victims get a solid-white flash; distance and direction shorten the hold.
         const strength = Math.max(0.15, (1 - d / config.radius) * (d < 5 ? 1 : dot > 0.15 ? 1 : 0.45))
-        const full = now + Math.round(450 + 1850 * strength)
-        const end = full + Math.round(700 + 1950 * strength)
+        const full = now + Math.round(250 + 1050 * strength)
+        const end = full + Math.round(500 + 1250 * strength)
         p.blind = {
           full: Math.max(p.blind?.full || 0, full),
           end: Math.max(p.blind?.end || 0, end),
@@ -1254,7 +1256,7 @@ export class Expansion {
           for (const q of r.living) {
             const d = Math.hypot(q.x - o.x, q.z - o.z)
             if (d < TG.molotov.radius && Math.abs(q.y - o.y) < 1.65 && a.sight(up(o, 0.35), up(q, 0.7), true))
-              r.damage(q, owner, d < TG.molotov.radius * 0.65 ? 16 : 11, 'Molotov')
+              r.damage(q, owner, d < TG.molotov.radius * 0.65 ? 5 : 3, 'Molotov')
           }
         }
       }

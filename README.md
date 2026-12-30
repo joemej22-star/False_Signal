@@ -1,8 +1,59 @@
-# False Signal 0.18.0
+# False Signal 0.19.0
 
 An original 3D social deduction shooter for private browser games. This build runs a Node server with authoritative Rapier physics and a Three.js WebGL 2 client. Players share a five-character room code. All 20 selectable maps, the GLBs, the material maps and the interface art ship with the game.
 
-## Original costume collection (v0.18.0)
+## Balanced rules and tactical costume update (v0.19.0)
+
+Recommended for normal multiplayer games: **Balanced** is the default. The host
+can opt into **Experimental sandbox** to restore the larger custom role and
+equipment pool. Older sections below describe historical features, not current
+default rules.
+
+- Three core roles (Innocent, Detective, Traitor); optionally one Deputy or
+  Informant at eight or more participants. Traitor ratios are clamped to
+  20–30%, subject to integer lobby size. Detective minimum defaults to five.
+- All 24 standard firearms remain available in a rotating pickup pool. One
+  regular primary and one regular sidearm per player; finite magazines and
+  reserves. No starting grenades in balanced mode; carry one tactical grenade.
+- Reworked firearm damage, cadence, recoil climb and deterministic spray.
+  Body-shot rifle TTK generally falls near 0.5–0.8 s at close range before
+  reaction, movement, armor, karma, latency or cover. Damage falls off at range.
+  Standard pistols and SMGs remain viable; shotguns cannot one-shot a healthy
+  player from raw pellet damage. High-powered sniper headshots remain lethal.
+- Two credits per eligible player; costly purchases consume both. Balanced
+  Traitor shop: silenced pistol, tactical knife, C4, disguiser, prop disguise
+  and decoy. Detective shop: health station, armor, defuser and binoculars.
+  Sandbox-only items include golden deagle, Newton launcher, Jihad, turret,
+  revives, and high-impact experimental gadgets. Purchased items cannot be
+  bought repeatedly in a balanced round.
+- HE and ordinary explosive barrel damage is capped below a full-health kill;
+  walls reduce explosive damage. C4 is still a dangerous timed device.
+  Smoke lasts 15 s with a 7-unit radius, Molotov lasts 6.5 s with a 4.8-unit
+  radius, and flash exposure is shorter. These revised grenade sizes and
+  firearm tuning apply to both modes. Armor blocks 15% in balanced mode.
+- Health station has a finite healing budget. Tester charges, trap use and
+  DNA scans are limited. Karma penalizes friendly damage and kills at round
+  end, with a short self-defense exception, so the public scoreboard cannot
+  reveal a role based on mid-round karma changes.
+- **Signal relays**: in a lobby of four or more, players use E near a terminal
+  and remain stationary for 3.8 s; movement, firing or damage cancels repair.
+  Synchronize two of three relays (three of four for eight or more players);
+  then the remaining timer is capped at 45 s. Innocents win by surviving that
+  window or eliminating Traitors. If transmission is unfinished at timeout,
+  Traitors win. Relays are marked in the game/minimap. Hosts can disable the
+  objective for classic elimination/timeout rules. Bots can pursue relays.
+- Balanced mutators use a smaller set: low gravity, fog, pistols/knives only,
+  steady hands and rapid reloads. Experimental sandbox retains broader rules.
+- 30 costume GLBs use textured, weathered fabric and equipment surfaces,
+  smoother human-scale proportions, muted colors, fitted garments and
+  original tactical/mascot designs influenced by late-2000s FPS aesthetics.
+  They are not exact replicas of existing characters. Embedded PBR diffuse
+  and normal maps are generated locally with Blender; thumbnails are rendered
+  from the actual exported GLBs, not concept art.
+
+No changes to the WebSocket server file or voice/audio implementation.
+
+## Original costume collection (v0.18.0, updated in v0.19.0)
 
 The Locker includes 30 new original character costumes plus the classic operative.
 All 30 are real, self-contained GLB meshes created with the free Blender 4.3
@@ -17,7 +68,7 @@ match; if a model is unavailable, the procedural costume remains visible.
 Static thumbnails avoid creating extra WebGL renderers. The voice chat code
 and server are unchanged by this update.
 
-The GLB files and thumbnails are already included, so Blender is not required
+The updated GLB files and thumbnails are already included, so Blender is not required
 to run or deploy the game. To regenerate them, install free Blender 4.3 and run
 `npm run assets:skins` (set `BLENDER_PATH` to its executable if not on PATH).
 To regenerate static thumbnails too, install Python with Pillow and NumPy,

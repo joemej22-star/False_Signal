@@ -12,7 +12,7 @@ const manifest = JSON.parse(
 function fixture(t) {
   const r = new Room('ARM01', () => {})
   t.after(() => r.close())
-  r.configure({ bots: false, max: 16 })
+  r.configure({ sandbox: true, special: true, bots: false, max: 16 })
   const p = r.add({ name: 'Arsenal' }),
     q = r.add({ name: 'Observer' })
   return { r, p, q }

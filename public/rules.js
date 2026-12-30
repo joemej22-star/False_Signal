@@ -1,3 +1,4 @@
+import { balancedShops, balancedRoles, costFor } from './balance.js'
 import {
   expandedRoles,
   expandedGear,
@@ -47,10 +48,12 @@ export const defaults = {
   soloRole: 0,
   fillTo: 6,
   minutes: 5,
-  prep: 30,
+  prep: 20,
   ratio: 25,
-  detective: 4,
-  special: true,
+  detective: 5,
+  special: false,
+  sandbox: false,
+  objectives: true,
   mutators: false,
   karma: true,
   global: false,
@@ -71,9 +74,9 @@ export const ranges = {
   detective: [3, 16],
 }
 export const roles = {
-  Innocent: ['#5ee5a5', 'Find evidence, identify the traitors and survive the clock.'],
-  Detective: ['#59c7ff', 'Your badge is public. Scan evidence and protect the innocent.'],
-  Traitor: ['#ff5043', 'Eliminate the innocent team. Check the identities of apparent allies.'],
+  Innocent: ['#5ee5a5', 'Repair signal relays, investigate evidence and survive together.'],
+  Detective: ['#59c7ff', 'Your badge is public. Investigate confirmed bodies and protect your team.'],
+  Traitor: ['#ff5043', 'Prevent the relay transmission or eliminate the innocent team.'],
   Jester: ['#ff87bf', 'Get killed by an Innocent or Detective to win. You deal no damage.'],
   Hypnotist: [
     '#fe7846',
@@ -118,10 +121,10 @@ export const guns = {
       [w.name, w.damage, w.interval, w.capacity, w.pellets, w.spread, w.range],
     ]),
   ),
-  silenced_pistol: ['Silenced pistol', 31, 250, 12, 1, 0.004, 70],
+  silenced_pistol: ['Silenced pistol', 25, 275, 12, 1, 0.008, 70],
   golden_deagle: ['Golden Deagle', 50, 590, 6, 1, 0.004, 95],
-  tactical_knife: ['Tactical knife', 43, 520, 0, 1, 0, 2.25],
-  crowbar: ['Crowbar', 24, 420, 0, 1, 0, 2.45],
+  tactical_knife: ['Tactical knife', 36, 620, 0, 1, 0, 2.25],
+  crowbar: ['Crowbar', 18, 520, 0, 1, 0, 2.45],
   newton_launcher: ['Newton launcher', 0, 1400, 5, 1, 0.002, 45],
 }
 export const gear = {
@@ -130,8 +133,8 @@ export const gear = {
   scanner: ['DNA scanner', 'Trace a body, embedded blade or armed charge.'],
   defib: ['Brainwash defibrillator', 'Convert a fallen Innocent to your side. One use.'],
   silenced_pistol: ['Silenced pistol', 'Quiet fire with no tracer.'],
-  tactical_knife: ['Tactical knife', 'Fatal from behind. Leaves a blade in the body.'],
-  c4_bomb: ['C4 charge', 'Set a timer in the shop. Plant at your feet.'],
+  tactical_knife: ['Tactical knife', 'High damage from behind. Leaves DNA on a fatal strike.'],
+  c4_bomb: ['C4 charge', 'A powerful timed charge with a warning and cover-sensitive blast.'],
   jihad: ['Jihad bomb', 'A two-second warning precedes a fatal blast.'],
   newton_launcher: ['Newton launcher', 'Launch a target over a ledge.'],
   poltergeist: ['Poltergeist', 'Curse a prop or body with repeated impulses.'],
@@ -139,10 +142,10 @@ export const gear = {
   disguiser: ['Disguiser', 'Toggle your concealed identity.'],
   radar: ['Radar', 'Automatically ping live players every 30 seconds.'],
   sabotage: ['Sabotage kit', 'Rig a station or invert a tester. One use.'],
-  health_station: ['Health station', 'Deploy an area healing station.'],
+  health_station: ['Health station', 'Deploy a limited-capacity healing station.'],
   golden_deagle: ['Golden Deagle', 'Fatal to traitors. A good target kills you instead.'],
   defuser: ['Defuser', 'Instantly disarm a planted charge.'],
-  armor: ['Body armor', 'Passive 35% damage reduction.'],
+  armor: ['Body armor', 'Passive 15% damage reduction in balanced games.'],
   binoculars: ['Remote binoculars', 'Zoom and identify a body at long range.'],
 }
 export const shops = {
@@ -165,6 +168,7 @@ Object.assign(
   Object.fromEntries(Object.entries(expandedGear).map(([id, g]) => [id, [g.name, g.description]])),
 )
 export const shopFor = (r, settings) =>
+  settings?.sandbox === false ? (traitor(r) ? balancedShops.red : detective(r) ? balancedShops.blue : []).filter(id => equipmentAllowed(settings,id)) :
   [
     ...new Set([
       ...(traitor(r)
@@ -179,7 +183,7 @@ export const shopFor = (r, settings) =>
       ...extraShop(r, settings),
     ]),
   ].filter((id) => equipmentAllowed(settings, id))
-export const label = (id) => guns[id]?.[0] || gear[id]?.[0] || id
+export const label = (id) => id === 'relay' ? 'Signal relay' : guns[id]?.[0] || gear[id]?.[0] || id
 export const weaponFiles = [
   'pistol',
   'silenced_pistol',

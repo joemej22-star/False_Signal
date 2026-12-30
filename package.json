@@ -1,6 +1,6 @@
 {
   "name": "false-signal",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "install": "node scripts/install.js",
     "start": "node server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
     "assets": "node scripts/bake.js",
     "test:voice": "node test/voice.mjs",
     "materials": "node scripts/materials.js",

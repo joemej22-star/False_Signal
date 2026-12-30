@@ -85,7 +85,7 @@ test('One early pistol click waits for the cooldown and switching weapons cancel
   shoot(2)
   assert.equal(p.shots, 1)
   assert.equal(p.queuedShot, null)
-  tick(5)
+  tick(Math.ceil(guns.pistol[2]/50)-1)
   shoot(3)
   shoot(4)
   assert.equal(p.shots, 1)
@@ -97,7 +97,7 @@ test('One early pistol click waits for the cooldown and switching weapons cancel
     echoes.map((x) => x.message.shot),
     [1, 3],
   )
-  tick(5)
+  tick(Math.ceil(guns.pistol[2]/50)-1)
   shoot(5)
   r.equip(p, 1)
   tick(2)

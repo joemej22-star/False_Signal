@@ -1,10 +1,10 @@
 // Gameplay tuning in world units. Shared with the authoritative server and renderer.
 export const tacticalGrenades = Object.freeze({
-  smoke: { name: 'Smoke Grenade', short: 'SMOKE', color: 0xbcc8cc, fuse: 1600, duration: 22000, radius: 10.5 },
-  he_grenade: { name: 'High Explosive Grenade', short: 'HE', color: 0x739357, fuse: 1500, radius: 10.5 },
-  molotov: { name: 'Molotov', short: 'MOLOTOV', color: 0xff8b38, fuse: 1500, duration: 12000, radius: 9.5 },
-  decoy_grenade: { name: 'Decoy Grenade', short: 'DECOY', color: 0x7198ca, fuse: 1300, duration: 16000 },
-  flashbang: { name: 'Flashbang', short: 'FLASH', color: 0xece7dc, fuse: 1200, radius: 16 },
+  smoke: { name: 'Smoke Grenade', short: 'SMOKE', color: 0xbcc8cc, fuse: 1600, duration: 15000, radius: 7 },
+  he_grenade: { name: 'High Explosive Grenade', short: 'HE', color: 0x739357, fuse: 1500, radius: 6 },
+  molotov: { name: 'Molotov', short: 'MOLOTOV', color: 0xff8b38, fuse: 1500, duration: 6500, radius: 4.8 },
+  decoy_grenade: { name: 'Decoy Grenade', short: 'DECOY', color: 0x7198ca, fuse: 1300, duration: 10000 },
+  flashbang: { name: 'Flashbang', short: 'FLASH', color: 0xece7dc, fuse: 1200, radius: 12 },
 })
 export const tacticalIds = Object.freeze(Object.keys(tacticalGrenades))
 export const isTactical = (id) => Object.hasOwn(tacticalGrenades, id)

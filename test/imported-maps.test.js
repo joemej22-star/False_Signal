@@ -28,7 +28,7 @@ for (let i = 3; i < maps.length; i++) {
   test(item.id + ' has 16 usable player starts, collision, loot and TTT controls', (t) => {
     const r = new Room('MAP92', () => {})
     t.after(() => r.close())
-    r.configure({ map: i, max: 16, bots: false })
+    r.configure({ sandbox: true, map: i, max: 16, bots: false })
     const players = Array.from({ length: 16 }, (_, j) => r.add({ name: 'Player ' + j }))
     r.start()
     const a = r.arena,

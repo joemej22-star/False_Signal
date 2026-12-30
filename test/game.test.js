@@ -8,7 +8,7 @@ import { files } from '../public/models.js'
 function fixture(t, count = 6, map = 0) {
   const messages = [],
     room = new Room('TST01', (p, m) => messages.push({ id: p.id, ...m }))
-  room.configure({ map, max: 16, bots: false })
+  room.configure({ sandbox: true, special: true, map, max: 16, bots: false })
   const group = Array.from({ length: count }, (_, i) => room.add({ name: 'Operative ' + i }))
   room.start()
   t.after(() => room.close())
@@ -40,7 +40,7 @@ test('Teams are playable for every supported roster and ratio', () => {
         let roles = [
           ...assign(
             Array.from({ length: count }, (_, i) => i),
-            { ...defaults, ratio, special },
+            { ...defaults, sandbox: true, ratio, special },
           ).values(),
         ]
         assert.equal(roles.length, count)
@@ -303,7 +303,7 @@ test('Solo role selection works for every role and is cleared on human join', (t
     'Hypnotist',
     'Glitch',
   ].entries()) {
-    r.configure({ max: 16, fillTo: 8, soloRole: i + 1, special: true })
+    r.configure({ sandbox: true, max: 16, fillTo: 8, soloRole: i + 1, special: true })
     r.start()
     r.reveal()
     assert.equal(host.role, role)

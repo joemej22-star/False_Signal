@@ -186,6 +186,18 @@ function handheld(id) {
 function world(id) {
   const g = new T.Group(),
     c = colors[id] || 0xd9a56e
+  if(id==='relay'||id==='relay_done'){
+    const lit=id==='relay_done'?0x6bbd87:0xe7b657
+    box(g,dark,0,.08,0,.66,.15,.55)
+    box(g,base,0,.44,0,.46,.68,.40)
+    box(g,metal,0,.81,0,.56,.14,.46)
+    box(g,0x17252a,0,.62,-.218,.29,.23,.035)
+    box(g,lit,0,.65,-.24,.24,.052,.016,true)
+    for(let i=0;i<3;i++)box(g,i===2?lit:0x777d75,(i-1)*.073,.5,-.234,.042,.03,.020,true)
+    cyl(g,metal,.16,1.03,.08,.024,.37)
+    orb(g,lit,.16,1.22,.08,.047,true)
+    return g
+  }
   if (id === 'projectile') return handheld('incendiary')
   if (id === 'decoy_grenade') return handheld(id)
   if (id === 'buggy' || id === 'cart') {

@@ -13,7 +13,7 @@ function fixture(t) {
   const events = []
   const r = new Room('TAC01', (p, m) => events.push(m))
   t.after(() => r.close())
-  r.configure({ bots: false, max: 16, expanded: false, expandedGear: false, karma: false })
+  r.configure({ sandbox: true, special: true, bots: false, max: 16, expanded: false, expandedGear: false, karma: false })
   const ps = Array.from({ length: 5 }, (_, i) => r.add({ name: 'Tester ' + i }))
   r.start()
   r.reveal()
@@ -61,13 +61,13 @@ test('Five grenades are supplied in classic matches and usable by every role, on
   assert.equal(equipmentAllowed({ expandedGear: false, itemToggles: { smoke: false } }, 'smoke'), false)
 })
 
-test('Smoke covers a twenty-one-unit diameter, blocks a crossing sightline and expires', (t) => {
+test('Smoke covers a fourteen-unit diameter, blocks a crossing sightline and expires', (t) => {
   const { r, p } = fixture(t)
   const o = detonate(r, p, 'smoke', point(0, 0.2, 8))
   assert.equal(o.type, 'smoke')
   assert.equal(o.end - r.now, TG.smoke.duration)
-  assert.ok(insideSmoke(point(o.x + 10, o.y + 1.5, o.z), o))
-  assert.ok(!insideSmoke(point(o.x + 12, o.y + 1.5, o.z), o))
+  assert.ok(insideSmoke(point(o.x + 6.8, o.y + 1.5, o.z), o))
+  assert.ok(!insideSmoke(point(o.x + 7.5, o.y + 1.5, o.z), o))
   assert.ok(smokeObscures([o], point(-15, o.y + 1.5, o.z), point(15, o.y + 1.5, o.z)))
   assert.ok(!smokeObscures([o], point(-15, o.y + 12, o.z), point(15, o.y + 12, o.z)))
   const m = expandedModel('smoke', true)
@@ -92,7 +92,7 @@ test('HE detonates lethally up close, leaves distant players alone, respects pac
 
 test('Molotov creates a wide damaging area with repeated ticks, cover and expiry', (t) => {
   const { r, p, q, far } = fixture(t)
-  const o = detonate(r, p, 'molotov', point(q.x + 5, q.y + 0.2, q.z))
+  const o = detonate(r, p, 'molotov', point(q.x + 4, q.y + 0.2, q.z))
   assert.equal(o.end - r.now, TG.molotov.duration)
   r.arena.sight = () => true
   r.exp.deviceTick(o)

@@ -3,270 +3,330 @@
     "id": "quarry",
     "name": "Voxel quarry worker",
     "file": "quarry.glb",
-    "triangles": 4020,
-    "bytes": 185868,
+    "triangles": 5476,
+    "bytes": 445072,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "comet",
     "name": "Comet racer",
     "file": "comet.glb",
-    "triangles": 5944,
-    "bytes": 234024,
+    "triangles": 13044,
+    "bytes": 847216,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "moss",
     "name": "Moss golem",
     "file": "moss.glb",
-    "triangles": 5560,
-    "bytes": 190204,
+    "triangles": 14424,
+    "bytes": 917968,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "banana",
     "name": "Banana suit",
     "file": "banana.glb",
-    "triangles": 8624,
-    "bytes": 242200,
+    "triangles": 11500,
+    "bytes": 608332,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "liaison",
     "name": "Midnight liaison",
     "file": "liaison.glb",
-    "triangles": 9228,
-    "bytes": 307240,
+    "triangles": 11963,
+    "bytes": 679916,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "reactor",
     "name": "Reactor technician",
     "file": "reactor.glb",
-    "triangles": 6444,
-    "bytes": 250332,
+    "triangles": 13732,
+    "bytes": 860224,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "explorer",
     "name": "Low-poly explorer",
     "file": "explorer.glb",
-    "triangles": 10108,
-    "bytes": 311008,
+    "triangles": 13628,
+    "bytes": 756512,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "reef",
     "name": "Reef diver",
     "file": "reef.glb",
-    "triangles": 6216,
-    "bytes": 230248,
+    "triangles": 13732,
+    "bytes": 860224,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "starfish",
     "name": "Coral star mascot",
     "file": "starfish.glb",
-    "triangles": 6992,
-    "bytes": 193880,
+    "triangles": 8256,
+    "bytes": 439380,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "advocate",
     "name": "Court advocate",
     "file": "advocate.glb",
-    "triangles": 9168,
-    "bytes": 302848,
+    "triangles": 12227,
+    "bytes": 679096,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "frog",
     "name": "Pond mascot",
     "file": "frog.glb",
-    "triangles": 7700,
-    "bytes": 210736,
+    "triangles": 9380,
+    "bytes": 522884,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "shark",
     "name": "Shark suit",
     "file": "shark.glb",
-    "triangles": 6738,
-    "bytes": 206256,
+    "triangles": 9170,
+    "bytes": 476528,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "night",
     "name": "Night runner",
     "file": "night.glb",
-    "triangles": 5944,
-    "bytes": 234024,
+    "triangles": 13044,
+    "bytes": 847216,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "astral",
     "name": "Astral mystic",
     "file": "astral.glb",
-    "triangles": 5136,
-    "bytes": 176632,
+    "triangles": 13074,
+    "bytes": 838676,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "eclipse",
     "name": "Eclipse guard",
     "file": "eclipse.glb",
-    "triangles": 6128,
-    "bytes": 251456,
+    "triangles": 13448,
+    "bytes": 891080,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "volt",
     "name": "Volt critter",
     "file": "volt.glb",
-    "triangles": 7728,
-    "bytes": 213656,
+    "triangles": 9348,
+    "bytes": 528372,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "holo",
     "name": "Hologram idol",
     "file": "holo.glb",
-    "triangles": 10496,
-    "bytes": 312692,
+    "triangles": 13600,
+    "bytes": 738092,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "orbital",
     "name": "Orbital exosuit",
     "file": "orbital.glb",
-    "triangles": 5996,
-    "bytes": 245196,
+    "triangles": 13448,
+    "bytes": 891080,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "infernal",
     "name": "Infernal ranger",
     "file": "infernal.glb",
-    "triangles": 6200,
-    "bytes": 253328,
+    "triangles": 13448,
+    "bytes": 891080,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "recon",
     "name": "Stealth recon",
     "file": "recon.glb",
-    "triangles": 6176,
-    "bytes": 220192,
+    "triangles": 12972,
+    "bytes": 844704,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "professor",
     "name": "Chemistry professor",
     "file": "professor.glb",
-    "triangles": 9692,
-    "bytes": 327380,
+    "triangles": 11703,
+    "bytes": 675964,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "nocturne",
     "name": "Nocturne sentinel",
     "file": "nocturne.glb",
-    "triangles": 5256,
-    "bytes": 197472,
+    "triangles": 13044,
+    "bytes": 848496,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "marshal",
     "name": "Desert marshal",
     "file": "marshal.glb",
-    "triangles": 6248,
-    "bytes": 260236,
+    "triangles": 13488,
+    "bytes": 866448,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "dog",
     "name": "Space hound mascot",
     "file": "dog.glb",
-    "triangles": 7268,
-    "bytes": 200728,
+    "triangles": 9396,
+    "bytes": 530668,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "silk",
     "name": "Silkline climber",
     "file": "silk.glb",
-    "triangles": 5984,
-    "bytes": 230724,
+    "triangles": 13884,
+    "bytes": 876972,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "forge",
     "name": "Forge-powered armor",
     "file": "forge.glb",
-    "triangles": 5960,
-    "bytes": 235764,
+    "triangles": 13672,
+    "bytes": 906504,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "bear",
     "name": "Clockwork bear",
     "file": "bear.glb",
-    "triangles": 8368,
-    "bytes": 249320,
+    "triangles": 10224,
+    "bytes": 564432,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "moth",
     "name": "Lunar moth scout",
     "file": "moth.glb",
-    "triangles": 6218,
-    "bytes": 176208,
+    "triangles": 8946,
+    "bytes": 508212,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "pumpkin",
     "name": "Pumpkin costume",
     "file": "pumpkin.glb",
-    "triangles": 8452,
-    "bytes": 230084,
+    "triangles": 10396,
+    "bytes": 556328,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   },
   {
     "id": "skeleton",
     "name": "Bonework mechanic",
     "file": "skeleton.glb",
-    "triangles": 6408,
-    "bytes": 240408,
+    "triangles": 13016,
+    "bytes": 856564,
     "height": 1.88,
-    "rig": "rigid limb pivots"
+    "rig": "rigid limb pivots",
+    "style": "weathered tactical realism",
+    "texture": "diffuse + fabric normal + vertex color"
   }
 ]

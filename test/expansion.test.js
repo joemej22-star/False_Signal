@@ -22,12 +22,13 @@ const fixture = (
   const messages = [],
     r = new Room('EXP01', (p, m) => messages.push([p.id, m]))
   t.after(() => r.close())
-  r.configure({ bots: false, max: 16, expanded: true, expandedGear: true, karma: false })
+  r.configure({ sandbox: true, special: true, bots: false, max: 16, expanded: true, expandedGear: true, karma: false })
   const ps = [role, ...others].map((role, i) => r.add({ name: 'Agent ' + i }))
   r.start()
   r.reveal()
   ps.forEach((p, i) => {
     p.role = [role, ...others][i]
+    p.hp = p.maxHp = 100
     p.inv = ['magnet', 'crowbar', 'pistol']
     p.slot = 2
     p.credits = 4
@@ -85,7 +86,7 @@ test('Expansion catalog, all role weights, all procedural handheld meshes and de
     for (let i = 0; i < 30; i++) {
       const roll = assign(
         Array.from({ length: count }, (_, i) => i),
-        { ...defaults, expanded: true },
+        { ...defaults, sandbox: true, special: true, expanded: true },
       )
       assert.equal(roll.size, count)
       assert.ok([...roll.values()].some(good))
@@ -97,7 +98,7 @@ test('Expansion catalog, all role weights, all procedural handheld meshes and de
       [
         ...assign(
           Array.from({ length: 16 }, (_, i) => i),
-          { ...defaults, expanded: true, roleWeights: disabled },
+          { ...defaults, sandbox: true, special: true, expanded: true, roleWeights: disabled },
         ).values(),
       ].every((r) => !expandedRoles[r]),
     )
@@ -112,6 +113,8 @@ test('Only the host can configure role weights and shop availability; floor gren
   r.control(h, {
     type: 'config',
     settings: {
+      sandbox: true,
+      special: true,
       expanded: true,
       expandedGear: true,
       roleWeights: { Doctor: 999, Assassin: -20, Unknown: 90 },
@@ -137,6 +140,7 @@ test('Every expanded role is assignable in solo practice with finite private sta
   const host = r.add({ name: 'Tester' })
   for (const role of roleNames) {
     r.configure({
+      sandbox: true,
       expanded: true,
       expandedGear: true,
       max: 8,
@@ -399,7 +403,7 @@ test('Expanded equipment and varied factions start on all twenty maps with bound
   const r = new Room('MPEXP', () => {})
   t.after(() => r.close())
   r.add({ name: 'Host' })
-  r.configure({ expanded: true, expandedGear: true, max: 12, fillTo: 12, bots: true })
+  r.configure({ sandbox: true, special: true, expanded: true, expandedGear: true, max: 12, fillTo: 12, bots: true })
   for (let map = 0; map < 20; map++) {
     r.configure({ map })
     r.start()

@@ -431,3 +431,19 @@ export const fallbackGun = (id) =>
         : isLongGun(id)
           ? 'smg'
           : null
+
+// Cohesive competitive tuning: preserve every model and sound, but make category roles distinct.
+// Body-shot damage and intervals target a fair reaction window; no full-health shotgun body one-shot.
+const competitive = {
+  pistol:[23,245,0.008,.73], usp:[24,245,.0065,.75], p228:[26,275,.008,.86],
+  deagle:[38,385,.010,1.15], fiveseven:[21,210,.007,.62], elite:[20,195,.016,.72],
+  shotgun:[11,770,.088,1.3], xm1014:[9,385,.10,1.0],
+  mac10:[14,105,.030,.65], tmp:[13,95,.022,.58], smg:[15,105,.022,.62],
+  ump45:[18,140,.020,.74], p90:[13,100,.027,.61],
+  galil:[21,140,.019,.85], famas:[22,140,.015,.80], ak47:[24,155,.019,1.12],
+  m4a1:[23,135,.015,.94], aug:[22,140,.014,.84], sg552:[23,145,.017,.90],
+  scout:[54,850,.003,1.12], sniper:[72,1150,.002,1.50], g3sg1:[35,510,.010,1.15],
+  sg550:[33,470,.010,1.05], m249:[18,140,.031,.94],
+}
+for (const [id,[damage,interval,spread,kick]] of Object.entries(competitive))
+  Object.assign(firearms[id],{damage,interval,spread,kick})

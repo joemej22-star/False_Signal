@@ -1,3 +1,4 @@
+import { balancedRoles, balancedShops, balancedUtility, costFor } from './balance.js'
 import {
   expandedRoles,
   expandedGear,
@@ -119,9 +120,9 @@ const roleCards = () =>
     .map(([team, name]) => {
       const rows = Object.entries(roles).filter(
         ([r]) =>
-          expandedRoles[r]?.team === team ||
+          (state?.settings?.sandbox || balancedRoles.includes(r)) && (expandedRoles[r]?.team === team ||
           (!expandedRoles[r] &&
-            (team === 'detective' ? r === 'Detective' : r !== 'Detective' && faction(r) === team)),
+            (team === 'detective' ? r === 'Detective' : r !== 'Detective' && faction(r) === team))),
       )
       if (!rows.length) return ''
       return (
@@ -156,7 +157,8 @@ const roleCards = () =>
     .join('')
 const deviceCatalog = () =>
   '<div class="shop">' +
-  Object.entries(expandedGear)
+  Object.entries({...Object.fromEntries([...new Set([...Object.values(balancedShops).flat(),'scanner'])].filter(id=>gear[id]).map(id=>[id,{name:gear[id][0],description:gear[id][1],kind:'Equipment',shop:balancedShops.red.includes(id)?'Traitor':'Detective'}])),...expandedGear})
+    .filter(([id]) => state?.settings?.sandbox || id==='scanner' || balancedUtility.includes(id) || Object.values(balancedShops).some(list=>list.includes(id)))
     .map(
       ([id, g]) =>
         '<div class="device-card">' +
@@ -505,7 +507,7 @@ function manual(tab) {
         : tab === 'controls'
           ? controls()
           : tab === 'arsenal'
-            ? '<p>Every standard weapon is available through map pickups. You carry one regular sidearm and one regular primary weapon; picking up another in the same class swaps it. Role equipment is separate.</p><div class="arsenal-list">' +
+            ? '<p>All 24 standard firearms rotate through the balanced map pickup pool. You carry one regular sidearm and one regular primary weapon; picking up another in the same class swaps it. Role equipment is separate.</p><div class="arsenal-list">' +
               Object.entries(firearms)
                 .map(
                   ([id, w]) =>
@@ -539,7 +541,7 @@ function manual(tab) {
                   )
                   .join('') +
                 '<p>Traitors can open secured panels and operate traps. The original three maps feature concealed passages and vents. Imported maps include a secured operations room with CCTV and a localized gas trap.</p>'
-              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Survive the timer or eliminate the other team. Check bodies with E, compare witnesses, and question suspicious callouts over voice. The tester reports the person using it. A sabotaged tester can lie.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Special roles enter the pool with five or more participants. Friendly kills reduce karma. Enable damage scaling to penalize repeat offenders.</p></div>'
+              : '<div class="col"><p>Start with a private room. Invite friends or leave smart bots on. Loot weapons during preparation. Your secret assignment arrives when the clock starts.</p><p>Repair the signal relays with E and survive the final transmission window, or eliminate the other team. If the relays are not synchronized by the deadline, Traitors win. Check bodies with E, compare witnesses, and question suspicious callouts over voice. The tester reports the person using it. A sabotaged tester can lie.</p><p>Use C for role equipment. Death unlocks free flight, player cameras and ghost possession. Keep the mystery alive by talking only with other spectators. Review the evidence and the kill timeline after each match.</p><p>Balanced matches use Innocent, Detective and Traitor; optional support roles appear at eight or more players. Friendly damage and kills reduce karma after the round, preventing public karma from revealing hidden roles. Expanded roles and experimental items require Sandbox.</p></div>'
   $('#sub').innerHTML =
     '<div class="panel col"><div class="spread"><h2>Field manual</h2>' +
     action('play', icon('close'), 'square') +
@@ -785,17 +787,17 @@ function lobby() {
     range('max', 'Max players', 4, 16, '') +
     range('minutes', 'Round time', 3, 10, 'm') +
     range('prep', 'Preparation', 15, 45, 's') +
-    range('ratio', 'Traitor ratio', 15, 40, '%') +
+    range('ratio', 'Traitor ratio', m.sandbox?15:20, m.sandbox?40:30, '%') +
     range('detective', 'Detective minimum', 3, 16, '') +
     '<hr>' +
-    toggle('special', 'Special roles pack') +
-    toggle('expanded', 'Expanded roles & factions') +
-    toggle('expandedGear', 'Expanded gadgets & grenades') +
-    (host
-      ? action('expansion', 'Configure roles and utilities', 'secondary')
-      : tag('Expanded settings are host controlled')) +
+    toggle('sandbox','Experimental sandbox (chaos rules)') +
+    (m.sandbox ? toggle('special','Special roles pack')+toggle('expanded','Expanded roles & factions')+
+      toggle('expandedGear','Expanded gadgets & grenades')+
+      (host?action('expansion','Configure sandbox utilities','secondary'):tag('Host controls sandbox rules'))
+      : toggle('objectives','Relay objective · prevent camping')+toggle('special','Optional support role (8+ players)')+
+      '<small class="tag">Balanced · limited ammo and equipment</small>') +
     toggle('mutators', 'Random round mutators') +
-    toggle('karma', 'Karma damage scaling') +
+    toggle('karma', m.sandbox?'Karma damage scaling':'Anti-RDM karma') +
     toggle('global', 'Global voice') +
     toggle('bots', 'Add smart AI bots') +
     (m.bots ? range('fillTo', 'Fill room to', 4, m.max, '') : '') +
@@ -803,10 +805,8 @@ function lobby() {
       ? row(
           'Solo practice role',
           '<select id="set-soloRole">' +
-            options(
-              m.special ? (m.expanded ? training : training.slice(0, 7)) : training.slice(0, 4),
-              m.soloRole,
-            ) +
+            training.map((r,i)=>[r,i]).filter(([r,i])=>m.sandbox?(m.special?(m.expanded||i<7):i<4):(i<4||(m.special&&balancedRoles.includes(r))))
+              .map(([r,i])=>'<option value="'+i+'" '+(i===m.soloRole?'selected':'')+'>'+safe(r)+'</option>').join('') +
             '</select>',
         )
       : '')
@@ -1100,7 +1100,9 @@ function hud(s) {
           ? 'BLAST IMMINENT'
           : p.warp
             ? 'WARP CHARGING'
-            : s.mod || (s.phase === 'prep' ? 'Scavenge weapons · E to pick up' : ''),
+            : p.repair>s.now ? 'REPAIRING RELAY · '+Math.ceil((p.repair-s.now)/1000)+'s'
+              : s.objective ? (s.phase==='prep'?'Prepare · loot one weapon':s.objective.sent?'TRANSMISSION SENT · survive the clock':'SIGNAL RELAYS · '+s.objective.done+'/'+s.objective.need+' synchronized · find terminals')
+                : s.mod || (s.phase === 'prep' ? 'Scavenge weapons · E to pick up' : ''),
   )
   const identity =
     (p.alive && r ? img(r) : '') +
@@ -1159,7 +1161,7 @@ function hud(s) {
   )
 
   write('unit', p.alive ? 'HP' : 'Ectoplasm')
-  write('ammo', p.alive && capacity ? (shotBudget ?? p.ammo) + ' / ' + capacity : '')
+  write('ammo', p.alive && capacity ? (shotBudget ?? p.ammo) + ' / ' + (s.settings.sandbox?capacity:(p.reserve??0)) : '')
   const setBar = (selector, value) => {
     if (writes.get(selector) !== value) {
       $(selector).style.transform = 'scaleX(' + value / 100 + ')'
@@ -1270,7 +1272,7 @@ function shop() {
             id +
             '" ' +
             (p.inv.includes(id) ||
-            p.credits < 1 ||
+            p.credits < costFor(id,state.settings) || p.purchased?.includes(id) ||
             (id === 'newton_launcher' && state.mod === mutations[3])
               ? 'disabled'
               : '') +
@@ -1279,14 +1281,14 @@ function shop() {
             '<div><strong>' +
             label(id) +
             ' · ' +
-            (p.inv.includes(id) ? 'Owned' : '1 CR') +
+            (p.inv.includes(id) ? 'Owned' : p.purchased?.includes(id) ? 'Used' : costFor(id,state.settings)+' CR') +
             '</strong><small>' +
             gear[id][1] +
             '</small></div></button>',
         )
         .join('') +
       '</div>' +
-      (traitor(p.role)
+      (items.includes('c4_bomb')
         ? row(
             'C4 fuse · seconds',
             '<select id="fuse">' +
@@ -1813,9 +1815,9 @@ function shoot(alt = false, automatic = false) {
     (automatic && now - nextShot < Math.min(45, gun[2] / 2) && nextShot > 0 ? nextShot : now) + gun[2]
   for (const [key, time] of predictedShots) if (now - time > 2500) predictedShots.delete(key)
   predictedShots.set(shot, now)
-  view.kickGun(id, id === 'silenced_pistol' || !gun[3])
+  view.kickGun(id, id === 'silenced_pistol' || !gun[3], true)
   audio.cue(id)
-  if (gun[3]) $('#ammo').textContent = shotBudget + ' / ' + gun[3]
+  if (gun[3]) $('#ammo').textContent = shotBudget + ' / ' + (state.settings.sandbox?gun[3]:(p.reserve??0))
 }
 canvas.addEventListener('mousedown', (e) => {
   if (!inGame || dialog) return
@@ -2016,7 +2018,7 @@ document.addEventListener('keydown', (e) => {
     clearTimeout(tapTimer)
     const id = current(),
       cap = guns[id]?.[3]
-    if (cap && state.me.ammo < cap && !state.me.reload && performance.now() - reloadCueAt > 350) {
+    if (cap && state.me.ammo < cap && (state.settings.sandbox||state.me.reserve>0) && !state.me.reload && performance.now() - reloadCueAt > 350) {
       reloadCueAt = performance.now()
       audio.reload(id, (firearms[id]?.reload ?? 1350) / 1000)
     }
